@@ -250,8 +250,9 @@ async def test_blocked_pagination_does_not_activate_consent_overlay(worker_chall
     finally:await browser.close()
 
 
-async def test_real_identity_preset_keeps_edge_pager_operational(worker_challenge,monkeypatch):
+async def test_real_identity_preset_keeps_edge_pager_operational(worker_challenge,monkeypatch,caplog):
     from copy import deepcopy
+    import logging
     from app.fetching.identity import new_camoufox_identity
     origin,_,options=worker_challenge;options.update(pages=2,wide_pager=True)
     ident=new_camoufox_identity('linux','158',None)
@@ -260,13 +261,16 @@ async def test_real_identity_preset_keeps_edge_pager_operational(worker_challeng
     async def fixed_identity(*args,**kwargs):return ident
     monkeypatch.setattr('app.fetching.identity.identity_for',fixed_identity)
     monkeypatch.setattr('app.fetching.identity.camoufox_context',native_identity_context)
+    caplog.set_level(logging.INFO,logger='app.fetching.tables')
     browser=session(table=True)
     try:
         await browser.start()
         status,_,_,_=await browser.get(origin+'/product')
         assert status==200
-        captured=await collect_table(browser.page,SOURCE|{'max_seconds':8})
+        captured=await collect_table(browser.page,SOURCE|{'max_seconds':8},debug=True)
         assert captured['complete'] and captured['pages']==2,captured
         geometry=await browser.page.evaluate('({inner:[innerWidth,innerHeight],outer:[outerWidth,outerHeight],screen:[screen.width,screen.height]})')
         assert geometry['screen']==[1920,1080]
+        traces=[json.loads(r.getMessage().split('table input diagnostics ',1)[1]) for r in caplog.records if r.getMessage().startswith('table input diagnostics ')]
+        assert traces and any(e['type']=='click' and e['pager'] and e['trusted'] for t in traces for e in t['events']),traces
     finally:await browser.close()

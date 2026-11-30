@@ -113,6 +113,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     pinned_table = None
     deadline = asyncio.get_running_loop().time() + max_seconds
     stage = 'capture'
+    waiting = 'start'
 
     def stop(reason, complete=False):
         result.update(complete=complete, reason=reason)
@@ -145,11 +146,13 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
         )
 
     async def settled(expected_index):
+        nonlocal waiting
         prior = None
         stable_since = None
         loop = asyncio.get_running_loop()
         while True:
             lease.raise_if_denied()
+            waiting = 'network_quiescence'
             if not await quiet():
                 return {'error': 'time_limit'}
             if lease.load_failure:
@@ -165,11 +168,13 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 return snapshot
             if not snapshot.get('loading') and snapshot.get('ready'):
                 if snapshot['index'] != expected_index:
+                    waiting = 'page_index'
                     # During a transition, the old page is allowed to remain
                     # visible until its loading indicator/page index changes.
                     if snapshot['index'] != expected_index - 1 or expected_index == 1:
                         return {'error': 'page_sequence'}
                 else:
+                    waiting = 'dom_stability'
                     signature = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
                     if signature == prior:
                         if stable_since is not None and loop.time() - stable_since >= .1:
@@ -188,6 +193,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     else:
                         prior, stable_since = signature, loop.time()
             else:
+                waiting = 'loading' if snapshot.get('loading') else 'rows'
                 prior, stable_since = None, None
             await asyncio.sleep(.05)
 
@@ -318,6 +324,28 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
         reason = (lease.stop_reason if lease else None) or getattr(exc, 'reason', None) or 'action_error'
         return stop(reason)
     finally:
+        if debug and lease is not None:
+            try:
+                async with asyncio.timeout(1):
+                    state = await page.evaluate('''s=>{
+                        const t=document.querySelector(s.selector), c=document.querySelector(s.current_page_selector);
+                        const visible=e=>e.getClientRects().length>0 && getComputedStyle(e).visibility!=='hidden' && !e.closest('[hidden],[aria-hidden="true"]');
+                        const n=c?Number(c.textContent.trim()):null;
+                        return {index:Number.isSafeInteger(n)?n:null,rows:t?t.querySelectorAll(s.row_selector).length:null,
+                            loaders:s.loading_selector?[...document.querySelectorAll(s.loading_selector)].filter(visible).length:0};
+                    }''',source)
+                from hashlib import sha256
+                from urllib.parse import urlsplit
+                pending=getattr(lease.guard,'_table_pending',None)
+                state.update(waiting=waiting,pending_count=len(pending) if isinstance(pending,dict) else None)
+                if isinstance(pending,dict):
+                    state['pending']=[{'digest':sha256(u.encode()).hexdigest()[:12],
+                        'same_site':urlsplit(u).netloc==urlsplit(original_url).netloc,
+                        'kind':next((suffix for suffix in ('.png','.jpg','.webp','.woff2','.woff','.js','.css','.json','.php') if urlsplit(u).path.endswith(suffix)),'other')}
+                        for u in list(pending.values())[:8]]
+                logging.getLogger(__name__).info('table state diagnostics %s',json.dumps(state,separators=(',',':')))
+            except Exception as exc:
+                logging.getLogger(__name__).info('table state diagnostics unavailable error_type=%s',type(exc).__name__)
         if pinned_table is not None:
             try:
                 await pinned_table.dispose()
