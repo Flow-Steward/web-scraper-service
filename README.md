@@ -780,6 +780,11 @@ clearance to an IP. Tables that themselves require workers remain unsupported.
 Native pager clicks retain their trusted pointer semantics and use up to ten
 seconds within the remaining capture deadline. Hidden or disabled controls are
 rejected; modal and consent choices are never activated as pagination.
+With resource economy enabled, Firefox cancels filtered resources at its native
+table barrier. Filtered lazy images cannot remain pending while the collector
+waits for table data; permitted data GETs still require native completion.
+Debug table diagnostics report input delivery, wait phase and hashed pending
+resource references without emitting cell values or resource URLs.
 This mode is restricted to worker-free table acquisition and does
 not change ordinary Firefox jobs. A later mapping repair that adds a table
 to an ordinary browser may require a fresh run to establish ownership.

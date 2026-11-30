@@ -35,6 +35,12 @@ def worker_challenge(monkeypatch):
         def do_GET(self):
             hits.append(('GET',self.path))
             status=200
+            if self.path=='/delayed-rows':
+                import time
+                time.sleep(.25)
+                body=json.dumps({'model':'Loaded after GET'}).encode()
+                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)))
+                self.end_headers();self.wfile.write(body);return
             if self.path=='/clear':
                 self.send_response(200)
                 if options['clear']:self.send_header('Set-Cookie','fixture_clearance=proof; Path=/; HttpOnly; SameSite=Lax')
@@ -273,4 +279,27 @@ async def test_real_identity_preset_keeps_edge_pager_operational(worker_challeng
         assert geometry['screen']==[1920,1080]
         traces=[json.loads(r.getMessage().split('table input diagnostics ',1)[1]) for r in caplog.records if r.getMessage().startswith('table input diagnostics ')]
         assert traces and any(e['type']=='click' and e['pager'] and e['trusted'] for t in traces for e in t['events']),traces
+    finally:await browser.close()
+
+
+@pytest.mark.parametrize('block_heavy',[True,False])
+async def test_blocked_lazy_images_do_not_hold_real_table_data_pending(worker_challenge,block_heavy):
+    origin,hits,options=worker_challenge;options['pages']=2
+    options['table_action']="""
+      document.querySelector('.current').textContent='2';next.disabled=true;
+      window.lazyImages=Array.from({length:3},(_,n)=>{const img=new Image();img.src='/lazy-'+n+'.jpg';return img});
+      fetch('/delayed-rows').then(r=>r.json()).then(data=>{
+        body.innerHTML='<tr><td>'+data.model+'</td><td>2024</td><td></td></tr>';
+      });
+    """
+    browser=session(table=True)
+    browser.block_heavy_resources=block_heavy
+    try:
+        await browser.start()
+        status,_,_,_=await browser.get(origin+'/product');assert status==200
+        captured=await collect_table(browser.page,SOURCE|{'max_seconds':8})
+        assert captured['complete'] and captured['pages']==2,captured
+        assert captured['rows'][-1]==['Loaded after GET','2024','']
+        assert ('GET','/delayed-rows') in hits
+        assert any(path.startswith('/lazy-') for _,path in hits) is (not block_heavy)
     finally:await browser.close()

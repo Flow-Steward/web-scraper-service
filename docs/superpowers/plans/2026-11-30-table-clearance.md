@@ -69,3 +69,14 @@ Live follow-up:
   deadline, and leave genuinely blocked modal controls as incomplete evidence.
 - RED: a slow native pointer handler reproduces the same first-page action_error,
   pager_click stage and TimeoutError. No DOM activation or consent choice is needed.
+
+Final settling diagnosis:
+- The real Full HD preset fixture advances an edge pager despite the launch-window
+  geometry. That hypothesis is ruled out; production identity code is unchanged.
+- Bounded debug input proves trusted events reach Next. Native DOM state reaches
+  page two with rows and no loader, while network quiescence waits on 17 requests.
+  Eight retained URL digests all match lazy img[data-src] references privately.
+- RED: filtered lazy images hold Firefox's pending set after a Playwright abort,
+  even though a real delayed GET supplies the new rows. Cancel filtered resources
+  at the native before-request barrier and remove only that denied request from
+  the pending set. Keep privacy/method/destination checks and real GET completion.

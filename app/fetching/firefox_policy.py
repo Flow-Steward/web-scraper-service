@@ -571,6 +571,17 @@ class FirefoxDocumentGuard:
                     raise DestinationDenied(url)
                 if self._table_resource_policy is not None and not await resolved(self._table_resource_policy(url)):
                     raise DestinationDenied(url)
+                from app.fetching.resources import effective_page_url, should_block_resource
+
+                if self.resource_economy_enabled and should_block_resource(
+                        url, effective_page_url(self.page, self.initial_url), resource_kind):
+                    # Cancel at the native before-request barrier. A later
+                    # Playwright abort may omit Firefox's completion event,
+                    # leaving a filtered lazy image pending forever. A false
+                    # native verdict cannot release any network request.
+                    self._table_pending.pop(request_id, None)
+                    self._table_activity = time.monotonic()
+                    return False
                 return self.active and generation == self.generation and self._table_mode == generation
         except asyncio.CancelledError:
             raise
