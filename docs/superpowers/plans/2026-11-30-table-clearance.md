@@ -43,3 +43,21 @@ Verification ledger:
 - Ruling: keep the existing linked worktree and use one disposable test container
   with no demo data mounts. Publish a scoped repair PR; only bounded samples may
   contact the supplier. Public reports omit private supplier/product URLs.
+
+Live follow-up:
+- All three bounded product requests now pass protection (HTTP 200). Open-ended
+  applicability is complete. Two paginated examples correctly remain incomplete:
+  an unrelated consent overlay intercepts the coordinate pager click.
+- RED: a synthetic full-screen consent overlay reproduces the same first-page
+  action_error. Ruling: extend the repair to this acceptance blocker using only
+  the configured read-only pager; do not select consent or unrelated controls.
+- Review follow-up: preserve native trusted clicks for unobscured pagers, reject
+  controls hidden during policy/pace callbacks, and latch bootstrap bridge
+  overload or interrupted privacy RPCs before dispatch. Regression tests first
+  fail for each case. DOM activation is restricted to an actually intercepted
+  pager; an uncertain native click is never retried.
+
+- GREEN after follow-up: 25 tests pass, including the overlay's eight-page /
+  120-row capture, untouched consent controls, trusted native pointer events,
+  controls hidden after callbacks, overloaded bridge transport, cancelled
+  recovery, scoped cookies and credential pause propagation.

@@ -28,7 +28,7 @@ def worker_challenge(monkeypatch):
         def log_message(self,*args):pass
     private_server=ThreadingHTTPServer(('127.0.0.1',0),Private)
     private_thread=Thread(target=private_server.serve_forever,daemon=True);private_thread.start()
-    options={'table_action':None,'clear':True,'worker_target':None,'private_url':f'http://127.0.0.1:{private_server.server_port}/secret','private_hits':private_hits}
+    options={'table_action':None,'clear':True,'worker_target':None,'overlay':False,'private_url':f'http://127.0.0.1:{private_server.server_port}/secret','private_hits':private_hits}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -50,6 +50,8 @@ def worker_challenge(monkeypatch):
                 worker.onmessage=()=>{worker.terminate();fetch('/clear').then(r=>r.json()).then(v=>{if(v.ready)location.reload()})};</script>'''.replace('__WORKER__',json.dumps(code))
             else:
                 html='<title>Product</title>'+table_html(pages=8,identical=True,rows_per_page=15,action=options['table_action'])
+                if options['overlay']:
+                    html+='''<div id="consent-overlay" style="position:fixed;inset:0;z-index:999999;background:white" onclick="window.overlayClicks=(window.overlayClicks||0)+1"><button>Accept all cookies</button><button>Reject optional cookies</button><button>Buy now</button></div>'''
             body=html.encode()
             self.send_response(status);self.send_header('Content-Type','text/html');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 
@@ -226,4 +228,18 @@ async def test_auxiliary_load_preserves_the_parent_stopped_host_policy(worker_ch
     try:
         await browser.start()
         with pytest.raises(HostStopped):await browser.get(origin+'/product',destination_policy=lambda target:True)
+    finally:await browser.close()
+
+
+async def test_readonly_pagination_does_not_click_unrelated_consent_overlay(worker_challenge):
+    origin,_,options=worker_challenge;options['overlay']=True
+    browser=session(table=True)
+    try:
+        await browser.start()
+        status,_,_,_=await browser.get(origin+'/product')
+        assert status==200
+        captured=await collect_table(browser.page,SOURCE)
+        assert captured['complete'] and captured['pages']==8 and len(captured['rows'])==120,captured
+        assert await browser.page.locator('#consent-overlay').is_visible()
+        assert await browser.page.evaluate('window.overlayClicks||0')==0
     finally:await browser.close()

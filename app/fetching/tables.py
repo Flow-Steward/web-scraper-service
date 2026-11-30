@@ -64,6 +64,8 @@ _SNAPSHOT = r"""s => {
 _REVALIDATE = r"""(el, expected) => {
     const source=expected.source;
     return el.isConnected && location.href === expected.url && document.querySelectorAll(source.selector).length === 1 &&
+        el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' &&
+        getComputedStyle(el).pointerEvents !== 'none' && !el.closest('[hidden]') &&
         document.querySelectorAll(source.next_selector).length === 1 && document.querySelector(source.next_selector) === el &&
         !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.closest('.disabled,[disabled],[aria-disabled="true"]') &&
         !el.closest('form,[inert],[aria-hidden="true"]') && !el.form && !el.hasAttribute('download') &&
@@ -246,9 +248,33 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                         return stop('cancelled')
                     if not await table_is_current():
                         return stop('table_changed')
-                    if element is None or not await element.evaluate(_REVALIDATE, {'source': source, 'url': original_url, 'label': control['label'], 'href': href, 'index': index}):
+                    expected = {'source': source, 'url': original_url, 'label': control['label'], 'href': href, 'index': index}
+                    if element is None or not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
-                    await element.click(timeout=3000)
+                    await element.scroll_into_view_if_needed(timeout=3000)
+                    if not await element.evaluate(_REVALIDATE, expected):
+                        return stop('stale_control')
+                    uncovered = await element.evaluate('''el => {
+                        const r=el.getBoundingClientRect();
+                        const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
+                        const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+                        const hit=document.elementFromPoint(x,y);
+                        return hit ? (hit===el || el.contains(hit)) : null;
+                    }''')
+                    if uncovered is None:
+                        return stop('pager_hidden')
+                    if uncovered:
+                        # Preserve trusted pointer semantics whenever possible.
+                        # Never retry an uncertain native click with a DOM event.
+                        await element.click(timeout=3000)
+                    else:
+                        # An unrelated overlay must not receive the click. Only
+                        # this configured, revalidated read-only pager is activated;
+                        # no consent choice or overlay control is changed.
+                        lease.raise_if_denied()
+                        if not await element.evaluate(_REVALIDATE, expected):
+                            return stop('stale_control')
+                        await element.dispatch_event('click')
                 finally:
                     if element is not None:
                         await element.dispose()

@@ -119,3 +119,20 @@ async def test_native_privacy_verdict_survives_binding_revocation(monkeypatch,ca
         assert not bridge.bootstrap_is_clean()
     finally:
         task.cancel();await asyncio.gather(task,return_exceptions=True);await bridge.close()
+
+
+async def test_transport_overload_revokes_bootstrap_handoff():
+    import httpx
+    bridge=await FirefoxPolicyBridge(bootstrap_private_guard=True).start()
+    bridge.MAX_CONNECTIONS=1
+    writer=None
+    try:
+        _,writer=await asyncio.open_connection('127.0.0.1',int(bridge.origin.rsplit(':',1)[1]))
+        async with asyncio.timeout(1):
+            while not bridge._tasks:await asyncio.sleep(0)
+        with pytest.raises(httpx.HTTPError):
+            await call(bridge,'/private-redirect',{'url':'https://example.test/resource'})
+        assert not bridge.bootstrap_is_clean()
+    finally:
+        if writer is not None:writer.close();await writer.wait_closed()
+        await bridge.close()

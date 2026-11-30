@@ -167,6 +167,24 @@ async def test_stale_next_is_never_retargeted_after_policy_callback(listing_page
     assert await listing_page.evaluate('!!window.wrongClick') is False
 
 
+@pytest.mark.parametrize('mutation',["el.style.display='none'","el.style.visibility='hidden'","el.parentElement.hidden=true"])
+async def test_hidden_next_is_not_activated_after_policy_callback(listing_page,mutation):
+    await open_fixture(listing_page,table_html(pages=2,action='window.wrongClick=true'))
+    async def policy(action):
+        await listing_page.locator('.next').evaluate('el=>{'+mutation+'}')
+        return True
+    result=await api()(listing_page,SOURCE|{'max_seconds':1},before_action=policy)
+    assert result['reason']=='stale_control'
+    assert await listing_page.evaluate('!!window.wrongClick') is False
+
+
+async def test_accessible_pager_retains_trusted_pointer_events(listing_page):
+    html=table_html(pages=2).replace('next.onclick=()=>{','next.onclick=(event)=>{if(!event.isTrusted)return;')
+    await open_fixture(listing_page,html)
+    result=await api()(listing_page,SOURCE|{'max_seconds':2})
+    assert result['complete'] and result['pages']==2,result
+
+
 async def test_multibyte_cells_respect_byte_limit(listing_page):
     await open_fixture(listing_page, table_html(pages=1))
     await listing_page.locator('tbody td').first.evaluate("el=>el.textContent='Ž🚙'.repeat(100)")

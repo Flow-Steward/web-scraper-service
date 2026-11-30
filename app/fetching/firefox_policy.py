@@ -108,6 +108,10 @@ class FirefoxPolicyBridge:
 
     def _accept(self, reader, writer):
         if self._closed or len(self._tasks) >= self.MAX_CONNECTIONS:
+            if self.bootstrap_private_guard and not self._closed:
+                # No RPC body has been read: an overloaded connection may be
+                # an unowned worker's privacy check. Never hand off its cookies.
+                self._bootstrap_denied = True
             writer.close()
             return
         self._writers.add(writer)
@@ -116,10 +120,13 @@ class FirefoxPolicyBridge:
         task.add_done_callback(self._tasks.discard)
 
     async def _serve(self, reader, writer):
+        path = None
         try:
             async with asyncio.timeout(self.IO_TIMEOUT):
                 raw = await reader.readuntil(b"\r\n\r\n")
                 lines = raw.decode("ascii").split("\r\n")
+                parts = lines[0].split()
+                path = parts[1] if len(parts) > 1 else None
                 if len(raw) > 8192 or lines[0] not in (
                     "POST /ready HTTP/1.1", "POST /enroll HTTP/1.1", "POST /bound HTTP/1.1", "POST /policy HTTP/1.1",
                     "POST /challenge HTTP/1.1",
@@ -138,6 +145,8 @@ class FirefoxPolicyBridge:
                         raise ValueError("duplicate header")
                     headers[key] = value.strip()
                 if not hmac.compare_digest(headers.get("authorization", ""), "Bearer " + self.token):
+                    if self.bootstrap_private_guard and path == '/private-redirect':
+                        self._bootstrap_denied = True
                     await self._reply(writer, 403, {"allow": False})
                     return
                 size = int(headers.get("content-length", "0"))
@@ -149,8 +158,12 @@ class FirefoxPolicyBridge:
             result = await self._dispatch(lines[0].split()[1], payload)
             await self._reply(writer, 200, result)
         except asyncio.CancelledError:
+            if self.bootstrap_private_guard and path in (None, '/private-redirect'):
+                self._bootstrap_denied = True
             raise
         except Exception:
+            if self.bootstrap_private_guard and path in (None, '/private-redirect'):
+                self._bootstrap_denied = True
             try:
                 await self._reply(writer, 400, {"allow": False})
             except Exception:
