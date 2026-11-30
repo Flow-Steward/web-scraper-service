@@ -185,6 +185,17 @@ async def test_accessible_pager_retains_trusted_pointer_events(listing_page):
     assert result['complete'] and result['pages']==2,result
 
 
+async def test_slow_native_pager_click_uses_remaining_capture_deadline(listing_page):
+    html=table_html(pages=2)+'''<script>
+      document.querySelector('.next').addEventListener('pointerdown',()=>{
+        const until=performance.now()+3300;while(performance.now()<until){}
+      });
+    </script>'''
+    await open_fixture(listing_page,html)
+    result=await api()(listing_page,SOURCE|{'max_seconds':10})
+    assert result['complete'] and result['pages']==2,result
+
+
 async def test_multibyte_cells_respect_byte_limit(listing_page):
     await open_fixture(listing_page, table_html(pages=1))
     await listing_page.locator('tbody td').first.evaluate("el=>el.textContent='Ž🚙'.repeat(100)")

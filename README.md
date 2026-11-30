@@ -777,11 +777,9 @@ loaded again through the table browser's existing native document policy. No
 local storage or worker registration is transferred, and a failed handoff never
 counts as clearance. A stable proxy exit is needed when the provider binds its
 clearance to an IP. Tables that themselves require workers remain unsupported.
-Table pagination keeps native clicks for unobscured controls. If an unrelated
-overlay intercepts the target, only the revalidated configured Next control is
-activated through a DOM event. Consent
-choices and other overlay controls are left untouched; the native read-only
-request restrictions and page-sequence checks remain armed.
+Native pager clicks retain their trusted pointer semantics and use up to ten
+seconds within the remaining capture deadline. Hidden or disabled controls are
+rejected; modal and consent choices are never activated as pagination.
 This mode is restricted to worker-free table acquisition and does
 not change ordinary Firefox jobs. A later mapping repair that adds a table
 to an ordinary browser may require a fresh run to establish ownership.

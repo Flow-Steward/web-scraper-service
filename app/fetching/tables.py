@@ -258,34 +258,11 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     stage = 'pager_revalidate'
                     if element is None or not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
-                    stage = 'pager_scroll'
-                    await element.scroll_into_view_if_needed(timeout=3000)
-                    if not await element.evaluate(_REVALIDATE, expected):
-                        return stop('stale_control')
-                    stage = 'pager_hit_test'
-                    uncovered = await element.evaluate('''el => {
-                        const r=el.getBoundingClientRect();
-                        const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
-                        const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
-                        const hit=document.elementFromPoint(x,y);
-                        return hit ? (hit===el || el.contains(hit)) : null;
-                    }''')
-                    if uncovered is None:
-                        return stop('pager_hidden')
-                    if uncovered:
-                        # Preserve trusted pointer semantics whenever possible.
-                        # Never retry an uncertain native click with a DOM event.
-                        stage = 'pager_click'
-                        await element.click(timeout=3000)
-                    else:
-                        # An unrelated overlay must not receive the click. Only
-                        # this configured, revalidated read-only pager is activated;
-                        # no consent choice or overlay control is changed.
-                        lease.raise_if_denied()
-                        if not await element.evaluate(_REVALIDATE, expected):
-                            return stop('stale_control')
-                        stage = 'pager_dom_activation'
-                        await element.dispatch_event('click')
+                    # Native input can outlast a fixed 3-second timeout (for
+                    # example while a page handles pointer events). Keep trusted
+                    # clicks, bounded by both the action cap and capture deadline.
+                    stage = 'pager_click'
+                    await element.click(timeout=min(10000, remaining() * 1000))
                 finally:
                     if element is not None:
                         await element.dispose()
@@ -295,12 +272,16 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     except Exception as exc:
         # Emit only fixed diagnostic signals, never merchant markup, URLs,
         # script bodies, headers, credentials or arbitrary exception text.
-        message = str(exc).lower()
+        message = str(exc)[:8192].lower()
         signals = [name for name, pattern in (
             ('pointer_intercepted', 'intercepts pointer events'),
             ('outside_viewport', 'outside of the viewport'),
             ('not_visible', 'not visible'), ('not_stable', 'not stable'),
             ('api_signature', 'unexpected keyword'), ('js_reference', 'is not defined'),
+            ('click_dispatched', 'performing click action'),
+            ('navigation_wait', 'waiting for scheduled navigations'),
+            ('element_ready', 'element is visible, enabled and stable'),
+            ('scroll_done', 'done scrolling'),
         ) if pattern in message]
         logging.getLogger(__name__).warning('table acquisition failed stage=%s error_type=%s signals=%s',
                                            stage, type(exc).__name__, ','.join(signals) or 'none')

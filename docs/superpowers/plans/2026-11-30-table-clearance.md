@@ -61,3 +61,11 @@ Live follow-up:
   120-row capture, untouched consent controls, trusted native pointer events,
   controls hidden after callbacks, overloaded bridge transport, cancelled
   recovery, scoped cookies and credential pause propagation.
+
+- Ruling after instrumented live evidence: the remaining supplier failure is a
+  native pager-click TimeoutError at the fixed three-second action deadline.
+  The overlay workaround did not solve it and is removed. Preserve native clicks
+  for every table, bound their timeout by ten seconds and the remaining capture
+  deadline, and leave genuinely blocked modal controls as incomplete evidence.
+- RED: a slow native pointer handler reproduces the same first-page action_error,
+  pager_click stage and TimeoutError. No DOM activation or consent choice is needed.

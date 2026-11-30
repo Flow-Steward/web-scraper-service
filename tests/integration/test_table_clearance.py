@@ -231,15 +231,17 @@ async def test_auxiliary_load_preserves_the_parent_stopped_host_policy(worker_ch
     finally:await browser.close()
 
 
-async def test_readonly_pagination_does_not_click_unrelated_consent_overlay(worker_challenge):
+async def test_blocked_pagination_does_not_activate_consent_overlay(worker_challenge):
     origin,_,options=worker_challenge;options['overlay']=True
     browser=session(table=True)
     try:
         await browser.start()
         status,_,_,_=await browser.get(origin+'/product')
         assert status==200
-        captured=await collect_table(browser.page,SOURCE)
-        assert captured['complete'] and captured['pages']==8 and len(captured['rows'])==120,captured
+        captured=await collect_table(browser.page,SOURCE|{'max_seconds':2})
+        assert not captured['complete'] and captured['pages']==1,captured
+        assert captured['reason'] in ('time_limit','action_error')
+        assert await browser.page.locator('.current').text_content()=='1'
         assert await browser.page.locator('#consent-overlay').is_visible()
         assert await browser.page.evaluate('window.overlayClicks||0')==0
     finally:await browser.close()
