@@ -606,7 +606,7 @@ class SetupFetch:
             bounded = bounded | {"max_seconds": min(float(source.get("max_seconds", 30)), remaining)}
             captured = await collect_table(session.page, bounded, before_action=allowed,
                                            pace_action=pace, cancelled=lambda: bool(asyncio.current_task().cancelling()),
-                                           restart_document=restart_document)
+                                           restart_document=restart_document, **({'debug':True} if self.config.get('debug') else {}))
             if session._native_document_policy is not None:
                 session._native_document_policy.raise_if_denied()
             budget.retain(source, captured, bounded)

@@ -2493,7 +2493,7 @@ class JobRunner:
                     bounded = bounded | {"max_seconds": min(float(source.get("max_seconds", 30)), remaining)}
                     captured = await collect_table(ctx.page, bounded, before_action=allowed,
                                                   cancelled=cancelled, pace_action=pace, on_progress=progress,
-                                                  restart_document=restart_document)
+                                                  restart_document=restart_document, **({'debug':True} if self.config.get('debug') else {}))
                     raise_document_policy_error(ctx)
             budget.retain(source, captured, bounded)
         out["table_captures"] = page.table_captures

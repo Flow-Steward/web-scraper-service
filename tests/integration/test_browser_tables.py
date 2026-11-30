@@ -196,6 +196,20 @@ async def test_slow_native_pager_click_uses_remaining_capture_deadline(listing_p
     assert result['complete'] and result['pages']==2,result
 
 
+async def test_debug_pager_reports_delivered_input_without_page_values(listing_page,caplog):
+    import json,logging
+    await open_fixture(listing_page,table_html(pages=2))
+    await listing_page.evaluate("document.cookie='private_fixture=never-log-this-value'")
+    caplog.set_level(logging.INFO,logger='app.fetching.tables')
+    result=await api()(listing_page,SOURCE,debug=True)
+    assert result['complete'] and result['pages']==2
+    traces=[json.loads(r.getMessage().split('table input diagnostics ',1)[1]) for r in caplog.records if r.getMessage().startswith('table input diagnostics ')]
+    assert traces and any(e['type']=='click' and e['pager'] and e['trusted'] for t in traces for e in t['events'])
+    assert 'never-log-this-value' not in caplog.text
+    assert 'catalogue.example.test' not in caplog.text
+    assert '<table' not in caplog.text
+
+
 async def test_multibyte_cells_respect_byte_limit(listing_page):
     await open_fixture(listing_page, table_html(pages=1))
     await listing_page.locator('tbody td').first.evaluate("el=>el.textContent='Ž🚙'.repeat(100)")

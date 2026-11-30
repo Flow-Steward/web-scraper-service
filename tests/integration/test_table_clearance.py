@@ -11,6 +11,7 @@ import pytest
 from app.fetching.oneoff import BrowserSession
 from app.fetching.protection import RouteBudget
 from app.fetching.tables import collect_table
+from app.fetching.identity import camoufox_context as native_identity_context
 from tests.integration.test_browser_tables import table_html
 from tests.unit.test_table_sources import SOURCE
 
@@ -49,7 +50,9 @@ def worker_challenge(monkeypatch):
                 <script>const worker=new Worker(URL.createObjectURL(new Blob([__WORKER__],{type:'text/javascript'})));
                 worker.onmessage=()=>{worker.terminate();fetch('/clear').then(r=>r.json()).then(v=>{if(v.ready)location.reload()})};</script>'''.replace('__WORKER__',json.dumps(code))
             else:
-                html='<title>Product</title>'+table_html(pages=8,identical=True,rows_per_page=15,action=options['table_action'])
+                html='<title>Product</title>'+table_html(pages=options.get('pages',8),identical=True,rows_per_page=15,action=options['table_action'])
+                if options.get('wide_pager'):
+                    html+='<style>#pager{position:fixed;right:20px;top:20px}</style>'
                 if options['overlay']:
                     html+='''<div id="consent-overlay" style="position:fixed;inset:0;z-index:999999;background:white" onclick="window.overlayClicks=(window.overlayClicks||0)+1"><button>Accept all cookies</button><button>Reject optional cookies</button><button>Buy now</button></div>'''
             body=html.encode()
@@ -244,4 +247,26 @@ async def test_blocked_pagination_does_not_activate_consent_overlay(worker_chall
         assert await browser.page.locator('.current').text_content()=='1'
         assert await browser.page.locator('#consent-overlay').is_visible()
         assert await browser.page.evaluate('window.overlayClicks||0')==0
+    finally:await browser.close()
+
+
+async def test_real_identity_preset_keeps_edge_pager_operational(worker_challenge,monkeypatch):
+    from copy import deepcopy
+    from app.fetching.identity import new_camoufox_identity
+    origin,_,options=worker_challenge;options.update(pages=2,wide_pager=True)
+    ident=new_camoufox_identity('linux','158',None)
+    ident.preset=deepcopy(ident.preset)
+    ident.preset['screen'].update(width=1920,height=1080,availWidth=1920,availHeight=1080)
+    async def fixed_identity(*args,**kwargs):return ident
+    monkeypatch.setattr('app.fetching.identity.identity_for',fixed_identity)
+    monkeypatch.setattr('app.fetching.identity.camoufox_context',native_identity_context)
+    browser=session(table=True)
+    try:
+        await browser.start()
+        status,_,_,_=await browser.get(origin+'/product')
+        assert status==200
+        captured=await collect_table(browser.page,SOURCE|{'max_seconds':8})
+        assert captured['complete'] and captured['pages']==2,captured
+        geometry=await browser.page.evaluate('({inner:[innerWidth,innerHeight],outer:[outerWidth,outerHeight],screen:[screen.width,screen.height]})')
+        assert geometry['screen']==[1920,1080]
     finally:await browser.close()

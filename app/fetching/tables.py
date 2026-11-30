@@ -76,12 +76,30 @@ _REVALIDATE = r"""(el, expected) => {
         document.querySelector(source.current_page_selector)?.textContent.trim() === String(expected.index);
 }"""
 
+_INPUT_PROBE = r"""el => {
+    const events=[], types=['pointerdown','pointerup','click'];
+    const rect=()=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+    const before=rect();
+    const handler=e=>{
+        if(events.length<6) events.push({type:e.type,trusted:e.isTrusted===true,
+            pager:e.target===el || !!(e.target && e.target.nodeType && el.contains(e.target)),
+            x:e.clientX,y:e.clientY,button:e.button});
+    };
+    for(const type of types) window.addEventListener(type,handler,true);
+    return {
+        take:()=>({events,before,after:rect(),connected:el.isConnected,
+            viewport:[innerWidth,innerHeight],client:[document.documentElement.clientWidth,document.documentElement.clientHeight],
+            outer:[outerWidth,outerHeight],focused:document.activeElement===el}),
+        close:()=>{for(const type of types) window.removeEventListener(type,handler,true)}
+    };
+}"""
+
 
 async def _resolved(value):
     return await value if inspect.isawaitable(value) else value
 
 
-async def collect_table(page, source: dict, *, before_action=None, cancelled=None, pace_action=None, on_progress=None, resource_policy=None, restart_document=None) -> dict:
+async def collect_table(page, source: dict, *, before_action=None, cancelled=None, pace_action=None, on_progress=None, resource_policy=None, restart_document=None, debug=False) -> dict:
     """Collect raw ordered cells and HTML; incomplete captures remain evidence only."""
     result = unavailable()
     max_pages = min(64, max(1, int(source.get("max_pages", 32))))
@@ -240,6 +258,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 action = NavigationAction('table', control['label'], original_url)
                 stage = 'pager_lookup'
                 element = await page.locator(source['next_selector']).element_handle(timeout=3000)
+                probe = None
                 try:
                     stage = 'pager_policy'
                     if before_action and not await _resolved(before_action(action)):
@@ -258,12 +277,23 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     stage = 'pager_revalidate'
                     if element is None or not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
+                    if debug:
+                        probe = await element.evaluate_handle(_INPUT_PROBE)
                     # Native input can outlast a fixed 3-second timeout (for
                     # example while a page handles pointer events). Keep trusted
                     # clicks, bounded by both the action cap and capture deadline.
                     stage = 'pager_click'
                     await element.click(timeout=min(10000, remaining() * 1000))
                 finally:
+                    if probe is not None:
+                        try:
+                            async with asyncio.timeout(1):
+                                metrics = await probe.evaluate('p=>p.take()')
+                                await probe.evaluate('p=>p.close()')
+                                await probe.dispose()
+                            logging.getLogger(__name__).info('table input diagnostics %s',json.dumps(metrics,separators=(',',':')))
+                        except Exception as exc:
+                            logging.getLogger(__name__).info('table input diagnostics unavailable error_type=%s',type(exc).__name__)
                     if element is not None:
                         await element.dispose()
                 index += 1
