@@ -20,7 +20,7 @@ def bounded_cookies(cookies):
 
 async def recover_table_clearance(page, url, *, proxy, variant, budget, timeout_s,
                                   destination_policy=None, block_heavy_resources=True,
-                                  trace=None, after_wait=None, proxy_tier=None):
+                                  trace=None, after_wait=None, proxy_tier=None, headers=None):
     from app.fetching.challenge import detect_html, detect_page, settle
     from app.fetching.oneoff import BrowserSession
     from app.fetching.proxy_auth import ProxyAuthenticationRequired, is_proxy_auth_failure
@@ -37,6 +37,8 @@ async def recover_table_clearance(page, url, *, proxy, variant, budget, timeout_
     try:
         async with asyncio.timeout(timeout_s):
             await auxiliary.start()
+            if headers:
+                await auxiliary.page.set_extra_http_headers(headers)
             await auxiliary.context.add_cookies(bounded_cookies(await page.context.cookies([url])))
             status, html, final, step = await auxiliary.get(url, destination_policy=destination_policy,
                 after_challenge_wait=after_wait, challenge_steps=steps)

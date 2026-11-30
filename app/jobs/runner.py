@@ -1890,7 +1890,8 @@ class JobRunner:
                     proxy=getattr(getattr(ctx, 'proxy_info', None), 'url', None),
                     variant=Variant.from_config(self.config), budget=budget, timeout_s=remaining,
                     destination_policy=destination_allowed, block_heavy_resources=self.config.get('block_heavy_resources', True),
-                    trace=trace['steps'], after_wait=next_tier, proxy_tier=self._request_tier(ctx))
+                    trace=trace['steps'], after_wait=next_tier, proxy_tier=self._request_tier(ctx),
+                    headers=self.config.get('headers') or None)
             else:
                 step = await run_route(ctx.page, budget, after_wait=next_tier, trace=trace["steps"])
         except Deferred:

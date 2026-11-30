@@ -34,6 +34,12 @@ def worker_challenge(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(('GET',self.path))
+            mismatches=[name for name,value in options.get('required_headers',{}).items() if self.headers.get(name)!=value]
+            if mismatches:
+                options.setdefault('header_mismatches',[]).extend(mismatches)
+                body=b'<title>Header mismatch</title>'
+                self.send_response(403);self.send_header('Content-Length',str(len(body)))
+                self.end_headers();self.wfile.write(body);return
             status=200
             if self.path=='/delayed-rows':
                 import time
@@ -199,18 +205,21 @@ async def test_cancelled_bootstrap_closes_its_browser_without_cookie_handoff(wor
     finally:await browser.close()
 
 
-async def test_runtime_challenge_route_uses_the_same_worker_free_handoff(worker_challenge):
+@pytest.mark.parametrize('headers',[{}, {'User-Agent':'FixtureBrowser/1.0','X-Catalogue-Locale':'en-GB'}],ids=['default-headers','custom-headers'])
+async def test_runtime_challenge_route_uses_the_same_worker_free_handoff(worker_challenge,headers):
     from app.fetching.document_policy import bind_document_policy
     from app.jobs.runner import JobRunner
 
-    origin,_,_=worker_challenge
+    origin,_,options=worker_challenge
+    options['required_headers']=headers
     browser=session(table=True)
     async def record(*args):pass
-    runner=SimpleNamespace(browser='camoufox',config={'page_timeout_seconds':20,'max_duration_minutes':None},
+    runner=SimpleNamespace(browser='camoufox',config={'page_timeout_seconds':20,'max_duration_minutes':None,'headers':headers},
         route_budget=lambda:browser.budget,tiers=SimpleNamespace(can_escalate=lambda host:False),
         running_seconds=lambda:0,_request_tier=lambda ctx:None,_record_trace=record,add_error=lambda *args,**kw:None)
     try:
         await browser.start()
+        await browser.page.set_extra_http_headers(headers)
         browser._native_document_policy=await bind_document_policy(browser.page,'camoufox',origin+'/product',destination_policy=lambda target:target.startswith(origin+'/'))
         response=await browser.page.goto(origin+'/product')
         assert response.status==403
@@ -218,6 +227,7 @@ async def test_runtime_challenge_route_uses_the_same_worker_free_handoff(worker_
         assert await JobRunner._challenge_route(runner,ctx,'127.0.0.1',origin+'/product')=='wait'
         captured=await collect_table(browser.page,SOURCE)
         assert captured['complete'] is True and len(captured['rows'])==120
+        assert options.get('header_mismatches',[])==[]
     finally:await browser.close()
 
 
