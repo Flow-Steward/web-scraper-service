@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 
 from app.extraction.tables import unavailable
@@ -93,6 +94,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     expected_width = None
     pinned_table = None
     deadline = asyncio.get_running_loop().time() + max_seconds
+    stage = 'capture'
 
     def stop(reason, complete=False):
         result.update(complete=complete, reason=reason)
@@ -205,6 +207,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
             pinned_table = await page.locator(source['selector']).element_handle(timeout=max_seconds * 1000)
             index = 1
             while True:
+                stage = 'settle_page'
                 snapshot = await settled(index)
                 if snapshot.get('error'):
                     return stop(snapshot['error'])
@@ -235,13 +238,16 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 if href and not href.startswith('#'):
                     return stop('document_navigation')
                 action = NavigationAction('table', control['label'], original_url)
+                stage = 'pager_lookup'
                 element = await page.locator(source['next_selector']).element_handle(timeout=3000)
                 try:
+                    stage = 'pager_policy'
                     if before_action and not await _resolved(before_action(action)):
                         return stop('policy_denied')
                     if await is_cancelled():
                         return stop('cancelled')
                     if pace_action:
+                        stage = 'pager_pace'
                         await _resolved(pace_action(action))
                     lease.raise_if_denied()
                     if await is_cancelled():
@@ -249,11 +255,14 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     if not await table_is_current():
                         return stop('table_changed')
                     expected = {'source': source, 'url': original_url, 'label': control['label'], 'href': href, 'index': index}
+                    stage = 'pager_revalidate'
                     if element is None or not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
+                    stage = 'pager_scroll'
                     await element.scroll_into_view_if_needed(timeout=3000)
                     if not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
+                    stage = 'pager_hit_test'
                     uncovered = await element.evaluate('''el => {
                         const r=el.getBoundingClientRect();
                         const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
@@ -266,6 +275,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     if uncovered:
                         # Preserve trusted pointer semantics whenever possible.
                         # Never retry an uncertain native click with a DOM event.
+                        stage = 'pager_click'
                         await element.click(timeout=3000)
                     else:
                         # An unrelated overlay must not receive the click. Only
@@ -274,6 +284,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                         lease.raise_if_denied()
                         if not await element.evaluate(_REVALIDATE, expected):
                             return stop('stale_control')
+                        stage = 'pager_dom_activation'
                         await element.dispatch_event('click')
                 finally:
                     if element is not None:
@@ -282,6 +293,17 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     except TimeoutError:
         return stop((lease.stop_reason if lease else None) or 'time_limit')
     except Exception as exc:
+        # Emit only fixed diagnostic signals, never merchant markup, URLs,
+        # script bodies, headers, credentials or arbitrary exception text.
+        message = str(exc).lower()
+        signals = [name for name, pattern in (
+            ('pointer_intercepted', 'intercepts pointer events'),
+            ('outside_viewport', 'outside of the viewport'),
+            ('not_visible', 'not visible'), ('not_stable', 'not stable'),
+            ('api_signature', 'unexpected keyword'), ('js_reference', 'is not defined'),
+        ) if pattern in message]
+        logging.getLogger(__name__).warning('table acquisition failed stage=%s error_type=%s signals=%s',
+                                           stage, type(exc).__name__, ','.join(signals) or 'none')
         reason = (lease.stop_reason if lease else None) or getattr(exc, 'reason', None) or 'action_error'
         return stop(reason)
     finally:
