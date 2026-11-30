@@ -136,3 +136,16 @@ async def test_transport_overload_revokes_bootstrap_handoff():
     finally:
         if writer is not None:writer.close();await writer.wait_closed()
         await bridge.close()
+
+
+def test_destination_failure_message_has_safe_reason_without_secret_url():
+    from app.setup_ops import _browser_failure_message
+    from app.fetching.destinations import DestinationDenied
+    exc=DestinationDenied('https://user:private-password@example.test/path?token=private-token','private_bootstrap_resource')
+    message=_browser_failure_message(exc)
+    assert 'private_bootstrap_resource' in message and 'https' in message
+    assert 'private-password' not in message and 'private-token' not in message and 'example.test' not in message
+    assert 'private-password' not in _browser_failure_message(DestinationDenied(exc.url,'private-password'))
+    assert 'private-token' not in _browser_failure_message(RuntimeError('private-token'))
+    widget=_browser_failure_message(DestinationDenied('https://connect.facebook.net/widget.js','private_resource_redirect'),'https://supplier.example/item')
+    assert 'filtered_vendor=True' in widget and 'facebook' not in widget and 'supplier' not in widget
