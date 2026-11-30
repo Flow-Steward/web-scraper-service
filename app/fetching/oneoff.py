@@ -247,11 +247,12 @@ class BrowserSession:
     def __init__(self, browser: str, *, proxy: str | None = None, budget=None, timeout_s: int = 45,
                  proxy_tier: int | None = None, debug: bool = False, shots=None, variant=None,
                  delay: tuple[float, float] = (0.0, 0.0), table_dedicated: bool = False,
-                 block_heavy_resources: bool = True) -> None:
+                 block_heavy_resources: bool = True, clearance_bootstrap: bool = False) -> None:
         from app.fetching.browsers import Variant
 
         self.browser_name = browser
         self.table_dedicated = table_dedicated
+        self.clearance_bootstrap = clearance_bootstrap
         self.block_heavy_resources = block_heavy_resources
         self._resource_site_url = ""
         self.variant = variant or Variant()  # Camoufox launch: browser_os, canvas_noise
@@ -309,6 +310,8 @@ class BrowserSession:
 
             v = self.variant
             table_options = {"table_dedicated": True} if self.table_dedicated else {}
+            if self.clearance_bootstrap:
+                table_options['clearance_bootstrap'] = True
             self._browser = await launch_camoufox(self._pw, headless=headless, variant=v, **table_options)
             # the identity of this exit and launch variant: the same preset, fonts and voices as
             # every other context (analysis, samples, jobs, report) going out through it
@@ -375,11 +378,14 @@ class BrowserSession:
         if cancelled is not None:
             raise cancelled
 
-    async def get(self, url: str, *, wait_ms: int = 0, settle: bool = False, destination_policy=None) -> tuple[int | None, str, str, str | None]:
+    async def get(self, url: str, *, wait_ms: int = 0, settle: bool = False, destination_policy=None,
+                  after_challenge_wait=None, challenge_steps=None) -> tuple[int | None, str, str, str | None]:
         """Returns (status, html, final_url, passed_at_step); ``passed_at_step`` is the route
         step that passed a challenge (``wait``, ``click``, ``solver``), else None."""
         from app.fetching.challenge import detect_page, page_html
         from app.fetching.protection import run_route
+
+        started = asyncio.get_running_loop().time()
 
         if await url_is_private(url):
             raise PrivateAddress(url)
@@ -436,11 +442,24 @@ class BrowserSession:
         if verdict.is_challenge:
             trace = {"url": url, "at": _now_iso(), "browser": self.browser_name, "proxy_tier": self.proxy_tier, "exit_ip": None,
                      "challenge": verdict.challenge, "http_status": status, "steps": []}
+            if challenge_steps is not None:
+                trace['steps'] = challenge_steps
             earlier = self.passed_hosts.get(host_label(url))
             if earlier is not None:
                 trace["passed_earlier"] = dict(earlier)  # the host had passed in this request; challenged again
             if self.budget is not None:
-                passed = await run_route(page, self.budget, trace=trace["steps"])
+                from app.fetching.table_clearance import needs_clearance_bootstrap, recover_table_clearance
+
+                if needs_clearance_bootstrap(page):
+                    remaining = self.timeout_s - (asyncio.get_running_loop().time() - started)
+                    if remaining > 0:
+                        passed = await recover_table_clearance(page, url, proxy=self.proxy, variant=self.variant,
+                            budget=self.budget, timeout_s=remaining, destination_policy=allowed,
+                            block_heavy_resources=self.block_heavy_resources, trace=trace['steps'],
+                            after_wait=after_challenge_wait, proxy_tier=self.proxy_tier)
+                else:
+                    options = {'after_wait':after_challenge_wait} if after_challenge_wait is not None else {}
+                    passed = await run_route(page, self.budget, trace=trace["steps"], **options)
             if passed:
                 self.cleared_step = passed
                 self.passed_hosts.setdefault(host_label(url), {"url": url, "step": passed})

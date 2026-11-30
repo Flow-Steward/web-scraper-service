@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 
 from app.extraction.tables import unavailable
@@ -64,6 +65,8 @@ _SNAPSHOT = r"""s => {
 _REVALIDATE = r"""(el, expected) => {
     const source=expected.source;
     return el.isConnected && location.href === expected.url && document.querySelectorAll(source.selector).length === 1 &&
+        el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' &&
+        getComputedStyle(el).pointerEvents !== 'none' && !el.closest('[hidden]') &&
         document.querySelectorAll(source.next_selector).length === 1 && document.querySelector(source.next_selector) === el &&
         !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.closest('.disabled,[disabled],[aria-disabled="true"]') &&
         !el.closest('form,[inert],[aria-hidden="true"]') && !el.form && !el.hasAttribute('download') &&
@@ -73,12 +76,30 @@ _REVALIDATE = r"""(el, expected) => {
         document.querySelector(source.current_page_selector)?.textContent.trim() === String(expected.index);
 }"""
 
+_INPUT_PROBE = r"""el => {
+    const events=[], types=['pointerdown','pointerup','click'];
+    const rect=()=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+    const before=rect();
+    const handler=e=>{
+        if(events.length<6) events.push({type:e.type,trusted:e.isTrusted===true,
+            pager:e.target===el || !!(e.target && e.target.nodeType && el.contains(e.target)),
+            x:e.clientX,y:e.clientY,button:e.button});
+    };
+    for(const type of types) window.addEventListener(type,handler,true);
+    return {
+        take:()=>({events,before,after:rect(),connected:el.isConnected,
+            viewport:[innerWidth,innerHeight],client:[document.documentElement.clientWidth,document.documentElement.clientHeight],
+            outer:[outerWidth,outerHeight],focused:document.activeElement===el}),
+        close:()=>{for(const type of types) window.removeEventListener(type,handler,true)}
+    };
+}"""
+
 
 async def _resolved(value):
     return await value if inspect.isawaitable(value) else value
 
 
-async def collect_table(page, source: dict, *, before_action=None, cancelled=None, pace_action=None, on_progress=None, resource_policy=None, restart_document=None) -> dict:
+async def collect_table(page, source: dict, *, before_action=None, cancelled=None, pace_action=None, on_progress=None, resource_policy=None, restart_document=None, debug=False) -> dict:
     """Collect raw ordered cells and HTML; incomplete captures remain evidence only."""
     result = unavailable()
     max_pages = min(64, max(1, int(source.get("max_pages", 32))))
@@ -91,6 +112,8 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     expected_width = None
     pinned_table = None
     deadline = asyncio.get_running_loop().time() + max_seconds
+    stage = 'capture'
+    waiting = 'start'
 
     def stop(reason, complete=False):
         result.update(complete=complete, reason=reason)
@@ -123,11 +146,13 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
         )
 
     async def settled(expected_index):
+        nonlocal waiting
         prior = None
         stable_since = None
         loop = asyncio.get_running_loop()
         while True:
             lease.raise_if_denied()
+            waiting = 'network_quiescence'
             if not await quiet():
                 return {'error': 'time_limit'}
             if lease.load_failure:
@@ -143,11 +168,13 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 return snapshot
             if not snapshot.get('loading') and snapshot.get('ready'):
                 if snapshot['index'] != expected_index:
+                    waiting = 'page_index'
                     # During a transition, the old page is allowed to remain
                     # visible until its loading indicator/page index changes.
                     if snapshot['index'] != expected_index - 1 or expected_index == 1:
                         return {'error': 'page_sequence'}
                 else:
+                    waiting = 'dom_stability'
                     signature = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
                     if signature == prior:
                         if stable_since is not None and loop.time() - stable_since >= .1:
@@ -166,6 +193,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     else:
                         prior, stable_since = signature, loop.time()
             else:
+                waiting = 'loading' if snapshot.get('loading') else 'rows'
                 prior, stable_since = None, None
             await asyncio.sleep(.05)
 
@@ -203,6 +231,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
             pinned_table = await page.locator(source['selector']).element_handle(timeout=max_seconds * 1000)
             index = 1
             while True:
+                stage = 'settle_page'
                 snapshot = await settled(index)
                 if snapshot.get('error'):
                     return stop(snapshot['error'])
@@ -233,32 +262,90 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 if href and not href.startswith('#'):
                     return stop('document_navigation')
                 action = NavigationAction('table', control['label'], original_url)
+                stage = 'pager_lookup'
                 element = await page.locator(source['next_selector']).element_handle(timeout=3000)
+                probe = None
                 try:
+                    stage = 'pager_policy'
                     if before_action and not await _resolved(before_action(action)):
                         return stop('policy_denied')
                     if await is_cancelled():
                         return stop('cancelled')
                     if pace_action:
+                        stage = 'pager_pace'
                         await _resolved(pace_action(action))
                     lease.raise_if_denied()
                     if await is_cancelled():
                         return stop('cancelled')
                     if not await table_is_current():
                         return stop('table_changed')
-                    if element is None or not await element.evaluate(_REVALIDATE, {'source': source, 'url': original_url, 'label': control['label'], 'href': href, 'index': index}):
+                    expected = {'source': source, 'url': original_url, 'label': control['label'], 'href': href, 'index': index}
+                    stage = 'pager_revalidate'
+                    if element is None or not await element.evaluate(_REVALIDATE, expected):
                         return stop('stale_control')
-                    await element.click(timeout=3000)
+                    if debug:
+                        probe = await element.evaluate_handle(_INPUT_PROBE)
+                    # Native input can outlast a fixed 3-second timeout (for
+                    # example while a page handles pointer events). Keep trusted
+                    # clicks, bounded by both the action cap and capture deadline.
+                    stage = 'pager_click'
+                    await element.click(timeout=min(10000, remaining() * 1000))
                 finally:
+                    if probe is not None:
+                        try:
+                            async with asyncio.timeout(1):
+                                metrics = await probe.evaluate('p=>p.take()')
+                                await probe.evaluate('p=>p.close()')
+                                await probe.dispose()
+                            logging.getLogger(__name__).info('table input diagnostics %s',json.dumps(metrics,separators=(',',':')))
+                        except Exception as exc:
+                            logging.getLogger(__name__).info('table input diagnostics unavailable error_type=%s',type(exc).__name__)
                     if element is not None:
                         await element.dispose()
                 index += 1
     except TimeoutError:
         return stop((lease.stop_reason if lease else None) or 'time_limit')
     except Exception as exc:
+        # Emit only fixed diagnostic signals, never merchant markup, URLs,
+        # script bodies, headers, credentials or arbitrary exception text.
+        message = str(exc)[:8192].lower()
+        signals = [name for name, pattern in (
+            ('pointer_intercepted', 'intercepts pointer events'),
+            ('outside_viewport', 'outside of the viewport'),
+            ('not_visible', 'not visible'), ('not_stable', 'not stable'),
+            ('api_signature', 'unexpected keyword'), ('js_reference', 'is not defined'),
+            ('click_dispatched', 'performing click action'),
+            ('navigation_wait', 'waiting for scheduled navigations'),
+            ('element_ready', 'element is visible, enabled and stable'),
+            ('scroll_done', 'done scrolling'),
+        ) if pattern in message]
+        logging.getLogger(__name__).warning('table acquisition failed stage=%s error_type=%s signals=%s',
+                                           stage, type(exc).__name__, ','.join(signals) or 'none')
         reason = (lease.stop_reason if lease else None) or getattr(exc, 'reason', None) or 'action_error'
         return stop(reason)
     finally:
+        if debug and lease is not None:
+            try:
+                async with asyncio.timeout(1):
+                    state = await page.evaluate('''s=>{
+                        const t=document.querySelector(s.selector), c=document.querySelector(s.current_page_selector);
+                        const visible=e=>e.getClientRects().length>0 && getComputedStyle(e).visibility!=='hidden' && !e.closest('[hidden],[aria-hidden="true"]');
+                        const n=c?Number(c.textContent.trim()):null;
+                        return {index:Number.isSafeInteger(n)?n:null,rows:t?t.querySelectorAll(s.row_selector).length:null,
+                            loaders:s.loading_selector?[...document.querySelectorAll(s.loading_selector)].filter(visible).length:0};
+                    }''',source)
+                from hashlib import sha256
+                from urllib.parse import urlsplit
+                pending=getattr(lease.guard,'_table_pending',None)
+                state.update(waiting=waiting,pending_count=len(pending) if isinstance(pending,dict) else None)
+                if isinstance(pending,dict):
+                    state['pending']=[{'digest':sha256(u.encode()).hexdigest()[:12],
+                        'same_site':urlsplit(u).netloc==urlsplit(original_url).netloc,
+                        'kind':next((suffix for suffix in ('.png','.jpg','.webp','.woff2','.woff','.js','.css','.json','.php') if urlsplit(u).path.endswith(suffix)),'other')}
+                        for u in list(pending.values())[:8]]
+                logging.getLogger(__name__).info('table state diagnostics %s',json.dumps(state,separators=(',',':')))
+            except Exception as exc:
+                logging.getLogger(__name__).info('table state diagnostics unavailable error_type=%s',type(exc).__name__)
         if pinned_table is not None:
             try:
                 await pinned_table.dispose()

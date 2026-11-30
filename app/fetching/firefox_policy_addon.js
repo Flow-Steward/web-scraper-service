@@ -113,6 +113,15 @@ browser.tabs.onUpdated.addListener((tabId, change) => enroll(tabId, change.url))
 browser.tabs.onRemoved.addListener(tabId => { tabs.delete(tabId); enrollments.delete(tabId); });
 async function requestVerdict(details) {
   if (ownControl(details)) return {};
+  if (config.bootstrapPrivateGuard === true && !["main_frame","sub_frame"].includes(details.type)) {
+    // Workers are needed only in the isolated clearance bootstrap. Guard their
+    // native first requests as well as redirects, including tabId=-1 traffic.
+    const binding=tabs.get(details.tabId);
+    try {
+      const result=await call("/private-redirect",{url:details.url,...(binding?{tabId:details.tabId,...binding}:{})});
+      if (result.allow !== true) return {cancel:true};
+    } catch (_) {return {cancel:true};}
+  }
   if (details.type === "xmlhttprequest" && tabs.has(details.tabId)) {
     if (observedResources.has(details.requestId) || observedResources.size < 1024) observedResources.set(details.requestId,{tabId:details.tabId,type:details.type,method:details.method,requestId:details.requestId,url:details.url});
     else resourceOverflow=true;
@@ -265,7 +274,7 @@ for (const [event,failed] of [[browser.webRequest.onCompleted,false],[browser.we
 }
 (async () => {
   try {
-    const ready=await call("/ready", {privateAccess:await browser.extension.isAllowedIncognitoAccess(),tableWorkerIsolation:config.tableWorkerIsolation === true});
+    const ready=await call("/ready", {privateAccess:await browser.extension.isAllowedIncognitoAccess(),tableWorkerIsolation:config.tableWorkerIsolation === true,bootstrapPrivateGuard:config.bootstrapPrivateGuard === true});
     if (ready.allow === true && ready.tableControl === true) void tableControl();
   } catch (_) {/* Remain fail closed; launch readiness times out. */}
 })();

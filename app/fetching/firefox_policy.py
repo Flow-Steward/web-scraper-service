@@ -37,9 +37,12 @@ class FirefoxPolicyBridge:
     MAX_BODY = 16384
     IO_TIMEOUT = 2.0
 
-    def __init__(self, *, table_worker_isolation=False):
+    def __init__(self, *, table_worker_isolation=False, bootstrap_private_guard=False):
         self.table_worker_isolation = table_worker_isolation is True
+        self.bootstrap_private_guard = bootstrap_private_guard is True
         self._worker_isolation_ready = False
+        self._bootstrap_pending = 0
+        self._bootstrap_denied = False
         self.token = secrets.token_urlsafe(32)
         self.origin = ""
         self.addon_path = ""
@@ -74,7 +77,8 @@ class FirefoxPolicyBridge:
             }
             Path(self.addon_path, "manifest.json").write_text(json.dumps(manifest))
             source = Path(__file__).with_name("firefox_policy_addon.js").read_text()
-            config = json.dumps({"origin": self.origin, "token": self.token, "timeoutMs": 5000, "tableWorkerIsolation": self.table_worker_isolation})
+            config = json.dumps({"origin": self.origin, "token": self.token, "timeoutMs": 5000, "tableWorkerIsolation": self.table_worker_isolation,
+                                 "bootstrapPrivateGuard": self.bootstrap_private_guard})
             Path(self.addon_path, "background.js").write_text(source.replace("/*BRIDGE_CONFIG*/", config))
             return self
         except BaseException:
@@ -104,6 +108,10 @@ class FirefoxPolicyBridge:
 
     def _accept(self, reader, writer):
         if self._closed or len(self._tasks) >= self.MAX_CONNECTIONS:
+            if self.bootstrap_private_guard and not self._closed:
+                # No RPC body has been read: an overloaded connection may be
+                # an unowned worker's privacy check. Never hand off its cookies.
+                self._bootstrap_denied = True
             writer.close()
             return
         self._writers.add(writer)
@@ -112,10 +120,13 @@ class FirefoxPolicyBridge:
         task.add_done_callback(self._tasks.discard)
 
     async def _serve(self, reader, writer):
+        path = None
         try:
             async with asyncio.timeout(self.IO_TIMEOUT):
                 raw = await reader.readuntil(b"\r\n\r\n")
                 lines = raw.decode("ascii").split("\r\n")
+                parts = lines[0].split()
+                path = parts[1] if len(parts) > 1 else None
                 if len(raw) > 8192 or lines[0] not in (
                     "POST /ready HTTP/1.1", "POST /enroll HTTP/1.1", "POST /bound HTTP/1.1", "POST /policy HTTP/1.1",
                     "POST /challenge HTTP/1.1",
@@ -134,6 +145,8 @@ class FirefoxPolicyBridge:
                         raise ValueError("duplicate header")
                     headers[key] = value.strip()
                 if not hmac.compare_digest(headers.get("authorization", ""), "Bearer " + self.token):
+                    if self.bootstrap_private_guard and path == '/private-redirect':
+                        self._bootstrap_denied = True
                     await self._reply(writer, 403, {"allow": False})
                     return
                 size = int(headers.get("content-length", "0"))
@@ -145,8 +158,12 @@ class FirefoxPolicyBridge:
             result = await self._dispatch(lines[0].split()[1], payload)
             await self._reply(writer, 200, result)
         except asyncio.CancelledError:
+            if self.bootstrap_private_guard and path in (None, '/private-redirect'):
+                self._bootstrap_denied = True
             raise
         except Exception:
+            if self.bootstrap_private_guard and path in (None, '/private-redirect'):
+                self._bootstrap_denied = True
             try:
                 await self._reply(writer, 400, {"allow": False})
             except Exception:
@@ -205,47 +222,72 @@ class FirefoxPolicyBridge:
                 "tables": [{"tabId": b.tab_id, "storeId": b.store_id, "generation": b.generation}
                            for b in self._table_latches.values()]}
 
+    def bootstrap_is_clean(self):
+        """Terminal proof remains valid after bindings and pages are revoked."""
+        return self.bootstrap_private_guard and not self._bootstrap_pending and not self._bootstrap_denied
+
+    async def _private_resource(self, payload):
+        if (set(payload) - {"invalid"} not in ({"url"}, {"url", "tabId", "storeId", "generation"})
+                or ("invalid" in payload and type(payload["invalid"]) is not bool)
+                or not isinstance(payload["url"], str) or not 0 < len(payload["url"]) <= 8192):
+            raise ValueError("invalid resource redirect")
+        binding = None
+        if "tabId" in payload:
+            tab_id, store_id = self._identity(payload)
+            candidate = self._tabs.get(tab_id)
+            if (candidate is not None and candidate.bound and candidate.store_id == store_id
+                    and candidate.generation == payload.get("generation") and candidate.guard.active
+                    and candidate.guard.generation == candidate.generation):
+                binding = candidate
+        try:
+            async with asyncio.timeout(self.IO_TIMEOUT):
+                parts = urlsplit(payload["url"])
+                allowed = not payload.get("invalid", False) and parts.scheme in ("http", "https") and not await url_is_private(payload["url"])
+        except Exception:
+            allowed = False
+        if not allowed and self.bootstrap_private_guard:
+            self._bootstrap_denied = True
+        if (not allowed and binding is not None and self._tabs.get(tab_id) is binding
+                and binding.guard.active and binding.guard.generation == binding.generation
+                and len(binding.guard.errors) < 32):
+            binding.guard.errors.append(DestinationDenied(payload["url"], "private_resource_redirect"))
+        if not allowed and binding is None and self.bootstrap_private_guard:
+            # This whole short-lived browser belongs to one clearance attempt.
+            # A worker may have no tab ID; its denied request still revokes the
+            # attempt rather than permitting cookies from an unproved owner.
+            for current in list(self._tabs.values()):
+                if current.guard.active and len(current.guard.errors) < 32:
+                    current.guard.errors.append(DestinationDenied(payload["url"], "private_bootstrap_resource"))
+        if allowed and binding is not None:
+            from app.fetching.resources import blocks_native_resource
+
+            allowed = not blocks_native_resource(binding.guard, payload["url"])
+        return {"allow": allowed}
+
     async def _dispatch(self, path, payload):
         if self._closed:
             return {"allow": False}
         if path == "/ready":
-            if (set(payload) not in ({"privateAccess"}, {"privateAccess", "tableWorkerIsolation"})
+            if (set(payload) - {"tableWorkerIsolation", "bootstrapPrivateGuard"} != {"privateAccess"}
                     or type(payload["privateAccess"]) is not bool
-                    or ("tableWorkerIsolation" in payload and type(payload["tableWorkerIsolation"]) is not bool)):
+                    or any(key in payload and type(payload[key]) is not bool for key in ("tableWorkerIsolation", "bootstrapPrivateGuard"))):
                 raise ValueError("invalid readiness")
-            allowed = payload["privateAccess"] and payload.get("tableWorkerIsolation", False) == self.table_worker_isolation
+            allowed = (payload["privateAccess"] and payload.get("tableWorkerIsolation", False) == self.table_worker_isolation
+                       and payload.get("bootstrapPrivateGuard", False) == self.bootstrap_private_guard)
             self._worker_isolation_ready = bool(allowed and self.table_worker_isolation)
             if not self._ready.done():
                 self._ready.set_result(allowed)
             return {"allow": allowed, "tableControl": True}
         if path == "/private-redirect":
-            if (set(payload) - {"invalid"} not in ({"url"}, {"url", "tabId", "storeId", "generation"})
-                    or ("invalid" in payload and type(payload["invalid"]) is not bool)
-                    or not isinstance(payload["url"], str) or not 0 < len(payload["url"]) <= 8192):
-                raise ValueError("invalid resource redirect")
-            binding = None
-            if "tabId" in payload:
-                tab_id, store_id = self._identity(payload)
-                candidate = self._tabs.get(tab_id)
-                if (candidate is not None and candidate.bound and candidate.store_id == store_id
-                        and candidate.generation == payload.get("generation") and candidate.guard.active
-                        and candidate.guard.generation == candidate.generation):
-                    binding = candidate
+            self._bootstrap_pending += 1
             try:
-                async with asyncio.timeout(self.IO_TIMEOUT):
-                    parts = urlsplit(payload["url"])
-                    allowed = not payload.get("invalid", False) and parts.scheme in ("http", "https") and not await url_is_private(payload["url"])
-            except Exception:
-                allowed = False
-            if (not allowed and binding is not None and self._tabs.get(tab_id) is binding
-                    and binding.guard.active and binding.guard.generation == binding.generation
-                    and len(binding.guard.errors) < 32):
-                binding.guard.errors.append(DestinationDenied(payload["url"], "private_resource_redirect"))
-            if allowed and binding is not None:
-                from app.fetching.resources import blocks_native_resource
-
-                allowed = not blocks_native_resource(binding.guard, payload["url"])
-            return {"allow": allowed}
+                return await self._private_resource(payload)
+            except BaseException:
+                if self.bootstrap_private_guard:
+                    self._bootstrap_denied = True
+                raise
+            finally:
+                self._bootstrap_pending -= 1
         if path == "/table-control":
             return await self._table_control(payload)
         if path == "/table-ack":
@@ -529,6 +571,17 @@ class FirefoxDocumentGuard:
                     raise DestinationDenied(url)
                 if self._table_resource_policy is not None and not await resolved(self._table_resource_policy(url)):
                     raise DestinationDenied(url)
+                from app.fetching.resources import effective_page_url, should_block_resource
+
+                if self.resource_economy_enabled and should_block_resource(
+                        url, effective_page_url(self.page, self.initial_url), resource_kind):
+                    # Cancel at the native before-request barrier. A later
+                    # Playwright abort may omit Firefox's completion event,
+                    # leaving a filtered lazy image pending forever. A false
+                    # native verdict cannot release any network request.
+                    self._table_pending.pop(request_id, None)
+                    self._table_activity = time.monotonic()
+                    return False
                 return self.active and generation == self.generation and self._table_mode == generation
         except asyncio.CancelledError:
             raise

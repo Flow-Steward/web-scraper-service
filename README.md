@@ -766,9 +766,26 @@ The cleared context is reused only after the previous page's native lease has
 finished cleanup; session rotation waits for the same barrier. Other jobs keep
 their normal pooling behavior. The lease refuses unproved ownership, blocks new
 workers and popup requests, and keeps native resource/method/redirect enforcement
-armed after capture until the old document is destroyed. Firefox table browsers are launched with an immutable native CSP that blocks
-workers before merchant scripts; worker-dependent initial pages may therefore be
-unsupported. This mode is restricted to worker-free table acquisition and does
+armed after capture until the old document is destroyed. Firefox table browsers
+are launched with an immutable native CSP that blocks workers before merchant
+scripts. When this prevents a protection challenge from finishing, the service
+makes one bounded clearance attempt in a separate browser with the same proxy,
+identity variant and protection budget. Native privacy checks also cover that
+browser's worker requests. Only cookies applicable to the product URL are
+transferred, after the clearance browser has been destroyed; the product is then
+loaded again through the table browser's existing native document policy. No
+local storage or worker registration is transferred, and a failed handoff never
+counts as clearance. A stable proxy exit is needed when the provider binds its
+clearance to an IP. Tables that themselves require workers remain unsupported.
+Native pager clicks retain their trusted pointer semantics and use up to ten
+seconds within the remaining capture deadline. Hidden or disabled controls are
+rejected; modal and consent choices are never activated as pagination.
+With resource economy enabled, Firefox cancels filtered resources at its native
+table barrier. Filtered lazy images cannot remain pending while the collector
+waits for table data; permitted data GETs still require native completion.
+Debug table diagnostics report input delivery, wait phase and hashed pending
+resource references without emitting cell values or resource URLs.
+This mode is restricted to worker-free table acquisition and does
 not change ordinary Firefox jobs. A later mapping repair that adds a table
 to an ordinary browser may require a fresh run to establish ownership.
 

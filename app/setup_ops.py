@@ -606,7 +606,7 @@ class SetupFetch:
             bounded = bounded | {"max_seconds": min(float(source.get("max_seconds", 30)), remaining)}
             captured = await collect_table(session.page, bounded, before_action=allowed,
                                            pace_action=pace, cancelled=lambda: bool(asyncio.current_task().cancelling()),
-                                           restart_document=restart_document)
+                                           restart_document=restart_document, **({'debug':True} if self.config.get('debug') else {}))
             if session._native_document_policy is not None:
                 session._native_document_policy.raise_if_denied()
             budget.retain(source, captured, bounded)
@@ -905,6 +905,26 @@ def link_rules_view(config: dict) -> dict:
 
 
 # ====================================================================== samples
+def _browser_failure_message(exc, page_url=None):
+    from app.fetching.destinations import DestinationDenied
+    from urllib.parse import urlsplit
+
+    label=type(exc).__name__
+    if isinstance(exc,DestinationDenied):
+        safe_reasons={'redirect_policy_denied','private_bootstrap_resource','private_resource_redirect',
+            'table_request_denied','table_request_capacity','table_document_navigation','too_many_redirects',
+            'guard_revoked','guard_capacity','ambiguous_redirect'}
+        reason=exc.reason if exc.reason in safe_reasons else 'policy_denied'
+        try:scheme=urlsplit(exc.url).scheme
+        except (ValueError,TypeError):scheme='other'
+        if scheme not in {'http','https','data','blob','file','about','moz-extension'}:scheme='other'
+        label+=f': {reason}, scheme={scheme}'
+        if page_url:
+            from app.fetching.resources import should_block_resource
+            label+=f', filtered_vendor={should_block_resource(exc.url,page_url,"")}'
+    return f'browser fetch failed ({label})'
+
+
 async def fetch_page(svc, url: str, config: dict, sf: SetupFetch) -> tuple[Page | None, dict, str | None]:
     """HTTP first; the request's browser session (with the protection route) for challenges
     and pages that look empty."""
@@ -925,7 +945,7 @@ async def fetch_page(svc, url: str, config: dict, sf: SetupFetch) -> tuple[Page 
         except SetupBrowserUnavailable:
             raise
         except Exception as exc:
-            return None, {"fetch_mode": "browser", "browser": browser, "proxy_tier": tier, "passed_at_step": None}, f"browser fetch failed ({type(exc).__name__})"
+            return None, {"fetch_mode": "browser", "browser": browser, "proxy_tier": tier, "passed_at_step": None}, _browser_failure_message(exc,url)
         sf.last_how = "browser"
     elif hit is not None:
         sf.last_how = "reused"
@@ -969,7 +989,7 @@ async def fetch_page(svc, url: str, config: dict, sf: SetupFetch) -> tuple[Page 
                 raise
             except Exception as exc:
                 if verdict.kind != "none":
-                    return None, info, f"browser fetch failed ({type(exc).__name__})"
+                    return None, info, _browser_failure_message(exc,url)
     if verdict.kind != "none":
         return None, info, f"protection: {verdict.kind}"
     if page.status and page.status >= 400:

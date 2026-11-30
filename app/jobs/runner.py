@@ -1871,7 +1871,29 @@ class JobRunner:
         trace = {"url": url, "at": now_iso(), "browser": self.browser or "chromium", "proxy_tier": self._request_tier(ctx), "exit_ip": None, "steps": [],
                  "_proxy_url": getattr(getattr(ctx, "proxy_info", None), "url", None)}
         try:
-            step = await run_route(ctx.page, budget, after_wait=next_tier, trace=trace["steps"])
+            from app.fetching.table_clearance import needs_clearance_bootstrap, recover_table_clearance
+
+            if needs_clearance_bootstrap(ctx.page):
+                from app.fetching.browsers import Variant
+
+                policy = getattr(ctx.page, '_wss_native_document_policy', None)
+                async def destination_allowed(target):
+                    if policy is not None and policy.guard.destination_policy is not None:
+                        from app.fetching.destinations import resolved
+                        return bool(await resolved(policy.guard.destination_policy(target)))
+                    return False
+                remaining = float(self.config.get('page_timeout_seconds') or 60)
+                duration = self.config.get('max_duration_minutes')
+                if duration is not None:
+                    remaining = min(remaining, max(.001, float(duration) * 60 - self.running_seconds()))
+                step = await recover_table_clearance(ctx.page, url,
+                    proxy=getattr(getattr(ctx, 'proxy_info', None), 'url', None),
+                    variant=Variant.from_config(self.config), budget=budget, timeout_s=remaining,
+                    destination_policy=destination_allowed, block_heavy_resources=self.config.get('block_heavy_resources', True),
+                    trace=trace['steps'], after_wait=next_tier, proxy_tier=self._request_tier(ctx),
+                    headers=self.config.get('headers') or None)
+            else:
+                step = await run_route(ctx.page, budget, after_wait=next_tier, trace=trace["steps"])
         except Deferred:
             trace["steps"].append({"step": "next_proxy_tier", "outcome": "moved", "to_tier": (self.tiers.tier_for(host) or {}).get("tier")})
             await self._record_trace(ctx.page, trace, None)
@@ -2472,7 +2494,7 @@ class JobRunner:
                     bounded = bounded | {"max_seconds": min(float(source.get("max_seconds", 30)), remaining)}
                     captured = await collect_table(ctx.page, bounded, before_action=allowed,
                                                   cancelled=cancelled, pace_action=pace, on_progress=progress,
-                                                  restart_document=restart_document)
+                                                  restart_document=restart_document, **({'debug':True} if self.config.get('debug') else {}))
                     raise_document_policy_error(ctx)
             budget.retain(source, captured, bounded)
         out["table_captures"] = page.table_captures

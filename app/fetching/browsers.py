@@ -128,7 +128,7 @@ class Variant:
         return {"browser_os": self.browser_os, "canvas_noise": self.canvas_noise}
 
 
-async def launch_camoufox(playwright, *, headless: Any, variant: Variant | None = None, table_dedicated: bool = False, **overrides: Any):
+async def launch_camoufox(playwright, *, headless: Any, variant: Variant | None = None, table_dedicated: bool = False, clearance_bootstrap: bool = False, **overrides: Any):
     """Camoufox as every part of the service launches it (jobs, analysis, samples, the report):
     ``humanize``, ``disable_coop``, the variant's OS and canvas mode, the 1280x720 window,
     ``enable_cache``. ``overrides``: the report's experiments (``humanize``, ``webgl_config``)."""
@@ -141,7 +141,10 @@ async def launch_camoufox(playwright, *, headless: Any, variant: Variant | None 
     options.update(overrides)
     from app.fetching.firefox_policy import FirefoxPolicyBridge
 
-    bridge = await FirefoxPolicyBridge(**({"table_worker_isolation": True} if table_dedicated else {})).start()
+    bridge_options = {"table_worker_isolation": True} if table_dedicated else {}
+    if clearance_bootstrap:
+        bridge_options['bootstrap_private_guard'] = True
+    bridge = await FirefoxPolicyBridge(**bridge_options).start()
     browser = None
     try:
         options["addons"] = [*(options.get("addons") or []), bridge.addon_path]
