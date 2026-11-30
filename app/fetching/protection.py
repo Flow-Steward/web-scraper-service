@@ -211,14 +211,17 @@ async def run_route(page, budget: RouteBudget, *, after_wait: Callable[[], Await
     if after_wait is not None:
         await after_wait()
     if budget.click_usable():
+        # Reserve before dispatch: cancellation while waiting for the result
+        # must not refund a checkbox click that may already have happened.
+        c["clicks_used"] = c.get("clicks_used", 0) + 1
         detail = await click_checkbox_traced(page, humanized=budget.humanized, wait_seconds=budget.click_wait_seconds)
         result = detail.pop("result")
         step = {"step": "click", "outcome": {"passed": "passed", "clicked": "still_challenged"}.get(result, result), **detail}
         steps.append(step)
         if result == "frame_not_found":
+            c["clicks_used"] -= 1
             c["frame_not_found"] = c.get("frame_not_found", 0) + 1
         else:
-            c["clicks_used"] = c.get("clicks_used", 0) + 1
             if result == "passed":
                 return "click"
     else:

@@ -1,0 +1,45 @@
+# Table challenge clearance repair
+
+Goal: complete worker-dependent protection before acquiring paginated tables,
+without weakening the worker-free native table transport or changing ordinary jobs.
+The user requested autonomous diagnosis, repair and bounded live acceptance (#33).
+
+Design: first reproduce the challenge in a synthetic native browser test. If the
+immutable Firefox worker restriction prevents clearance, use one bounded ordinary
+BrowserSession with the same proxy, identity variant and RouteBudget. Transfer only
+cookies applicable to the original URL, after the auxiliary browser is destroyed.
+Refetch the original product through its existing strict native document policy.
+Apply this to setup samples and normal table runs. No site-specific URL rules,
+new solver allowance, weakened CSP, state-store transfer or unbounded retries.
+
+Alternatives: removing the worker restriction loses the table ownership guarantee;
+increasing wait/click limits cannot make a blocked worker execute. Cookie handoff
+preserves both protection compatibility and the existing isolation boundary.
+
+- [x] Add a synthetic worker-dependent challenge and observe failure in table mode.
+- [x] Implement bounded cookie-only recovery in setup and runtime challenge routes.
+- [x] Verify clearance, paginated/open-ended rows, denied destinations, cancellation,
+  cleanup and continued worker/POST/private-request restrictions on fixtures.
+- [ ] Review the final patch, commit and publish a PR with focused validation.
+- [ ] Deploy the exact verified patch to demo without changing held runs or secrets.
+- [ ] Capture three bounded supplier examples, replay the candidate mapping, activate
+  only after complete coverage, and verify the active mapping on fresh samples.
+- [ ] Comment and close #33 only after live acceptance succeeds. Keep private URLs
+  and product identifiers outside the public issue. No full crawl or old-run resume.
+
+Verification ledger:
+- RED: worker challenge fails in the immutable table browser while ordinary mode
+  clears it. The recovery fixture captures eight pages and 120 raw rows.
+- Review: four Important findings covered by regression tests: cancellation click
+  reservation, proxy-auth pause propagation, parent stopped-host policy, and a
+  persistent native privacy verdict across teardown. One fix pass addresses all.
+- GREEN: 46 focused recovery/native bridge tests pass, including denied worker
+  destinations, cancellation, cookie scoping and runtime challenge routing.
+- Native regression batch: 115 passed, 6 skipped; one three-second Camoufox
+  deadline failed under concurrent test load and passed when isolated. Two
+  service-level click tests initially lacked fixture DNS entries; both pass after
+  adding the test script's host aliases to the owned container. Table-source
+  contract tests also pass (32).
+- Ruling: keep the existing linked worktree and use one disposable test container
+  with no demo data mounts. Publish a scoped repair PR; only bounded samples may
+  contact the supplier. Public reports omit private supplier/product URLs.
