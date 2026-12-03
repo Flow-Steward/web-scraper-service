@@ -916,9 +916,10 @@ def detect_sources(page) -> list[dict]:
 
 
 def page_platforms(page) -> list[str]:
+    """Coarse content hints for choosing a product API, not trusted URL checks."""
     low = page.html[:400_000].lower()
     out = []
-    if shopify_handle(page.url) and ("cdn.shopify.com" in low or "shopify" in low):
+    if shopify_handle(page.url) and "shopify" in low:
         out.append("shopify")
     if ("wp-content" in low or "woocommerce" in low) and woocommerce_product_id(page):
         out.append("woocommerce")

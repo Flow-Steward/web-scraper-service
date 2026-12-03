@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from functools import lru_cache
 from typing import Any
+
+import regex
 
 from app.extraction.htmlclean import clean_html
 from app.extraction.pricing import (
@@ -39,6 +42,15 @@ TRUE_WORDS = {"true", "yes", "y", "1", "on", "ja"}
 FALSE_WORDS = {"false", "no", "n", "0", "off", "nein"}
 TRUE_AVAIL = ("instock", "instoreonly", "onlineonly", "limitedavailability", "preorder")
 FALSE_AVAIL = ("outofstock", "soldout", "discontinued")
+TRANSFORM_REGEX_SECONDS = 0.020
+
+
+@lru_cache(maxsize=256)
+def _compile_transform_pattern(pattern: str):
+    # Keep the documented Python syntax; VERSION0 matches its grouping and
+    # substitution behavior while the engine can interrupt hostile page values.
+    re.compile(pattern)
+    return regex.compile(pattern, regex.VERSION0)
 
 
 def trim(value: str) -> str:
@@ -47,8 +59,8 @@ def trim(value: str) -> str:
 
 def regex_extract(value: str, pattern: str, group: int = 1) -> str | None:
     try:
-        match = re.search(pattern, value)
-    except re.error:
+        match = _compile_transform_pattern(pattern).search(value, timeout=TRANSFORM_REGEX_SECONDS)
+    except (re.error, regex.error, TimeoutError, RecursionError, OverflowError):
         return None
     if not match:
         return None
@@ -240,29 +252,58 @@ def to_boolean(value: Any) -> bool | None:
     return None
 
 
-SRCSET_ITEM = re.compile(r"\s*(\S+?)(?:\s+(\d+(?:\.\d+)?)([wx]))?\s*(?:,|$)")
+SRCSET_DESCRIPTOR = re.compile(r"(\d+(?:\.\d+)?)([wx])")
 
 
 def srcset_largest(value: str) -> str | None:
     """The candidate with the largest width (``800w``) or density (``2x``) of a ``srcset``; a
     candidate without a descriptor counts as ``1x``. the full-size image."""
     best, best_key = None, (-1, -1.0)
-    for m in SRCSET_ITEM.finditer(value or ""):
-        url = m.group(1)
-        if not url or url == ",":
-            continue
-        num = float(m.group(2)) if m.group(2) else 1.0
-        key = (1, num) if m.group(3) == "w" else (0, num)
+    text = value or ""
+    cursor, end = 0, len(text)
+    # Advance once through each candidate. An unanchored regex retries every
+    # whitespace suffix on failure, making even a blank attribute quadratic.
+    while cursor < end:
+        while cursor < end and (text[cursor].isspace() or text[cursor] == ","):
+            cursor += 1
+        if cursor == end:
+            break
+        start = cursor
+        data_url = text[cursor:cursor + 5].lower() == "data:"
+        while cursor < end and not text[cursor].isspace() and (data_url or text[cursor] != ","):
+            cursor += 1
+        url = text[start:cursor]
+        descriptor = ""
+        if cursor < end and text[cursor] == ",":
+            cursor += 1
+        elif url.endswith(","):
+            # A data URL keeps its internal commas; trailing commas delimit a
+            # descriptor-free candidate, just as in an ordinary srcset URL.
+            url = url.rstrip(",")
+        else:
+            start = cursor
+            while cursor < end and text[cursor] != ",":
+                cursor += 1
+            descriptor = text[start:cursor].strip()
+            if cursor < end:
+                cursor += 1
+        match = SRCSET_DESCRIPTOR.fullmatch(descriptor) if descriptor else None
+        if not url or (descriptor and match is None):
+            return None
+        num = float(match.group(1)) if match else 1.0
+        key = (1, num) if match and match.group(2) == "w" else (0, num)
         if key > best_key:
-            best, best_key = url.rstrip(","), key
+            best, best_key = url, key
     return best
 
 
 def regex_replace(value: str, pattern: str, replacement: str, count: int = 0) -> str | None:
     """``re.sub`` (``\\1`` back-references allowed): e.g. remove ``-300x300`` from a thumbnail URL."""
     try:
-        return re.sub(pattern, replacement, value, count=count)
-    except (re.error, IndexError):
+        return _compile_transform_pattern(pattern).sub(
+            replacement, value, count=count, timeout=TRANSFORM_REGEX_SECONDS,
+        )
+    except (re.error, regex.error, TimeoutError, IndexError, RecursionError, OverflowError):
         return None
 
 
