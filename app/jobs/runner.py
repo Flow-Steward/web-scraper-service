@@ -34,7 +34,7 @@ import hashlib
 import logging
 import shutil
 import time
-from functools import wraps
+from functools import partial, wraps
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1589,7 +1589,10 @@ class JobRunner:
             try:
                 allowed = await self._document_destination_allowed(
                     url, target, auxiliary=bool(ud.get("aux")),
-                    robots_allowed=lambda target: self._browser_redirect_robots_allowed(page, target),
+                    robots_allowed=partial(
+                        self._browser_redirect_robots_allowed, page,
+                        respect_robots=respects_robots(self.config, self.settings),
+                    ),
                 )
             except ProxyAuthenticationRequired:
                 raise  # Resume retains ordinary retry eligibility.
@@ -2193,13 +2196,16 @@ class JobRunner:
     async def _http_redirect_destination_allowed(self, request, target):
         """Static Crawlee redirects obey ordinary link admission before issuance."""
         auxiliary = bool(request.user_data.get("aux"))
+        robots_allowed = None if auxiliary else partial(
+            self._http_redirect_robots_allowed,
+            respect_robots=respects_robots(self.config, self.settings),
+        )
         return await self._document_destination_allowed(
-            request.url, target, auxiliary=auxiliary,
-            robots_allowed=None if auxiliary else self._http_redirect_robots_allowed,
+            request.url, target, auxiliary=auxiliary, robots_allowed=robots_allowed,
         )
 
-    async def _browser_redirect_robots_allowed(self, page, target):
-        if not respects_robots(self.config, self.settings):
+    async def _browser_redirect_robots_allowed(self, page, target, *, respect_robots: bool = True):
+        if not respect_robots:
             return True
         from app.fetching.destinations import document_destination_allowed
         from app.fetching.oneoff import context_get
@@ -2226,8 +2232,8 @@ class JobRunner:
         robots = self.robots[origin]
         return robots is None or robots.is_allowed(target)
 
-    async def _http_redirect_robots_allowed(self, target):
-        if not respects_robots(self.config, self.settings):
+    async def _http_redirect_robots_allowed(self, target, *, respect_robots: bool = True):
+        if not respect_robots:
             return True
         from app.jobs.discovery import _origin, robots_from
 
@@ -2463,7 +2469,11 @@ class JobRunner:
                 return False
             async def destination(target):
                 return await self._document_destination_allowed(
-                    page.url, target, robots_allowed=lambda url: self._browser_redirect_robots_allowed(ctx.page, url))
+                    page.url, target, robots_allowed=partial(
+                        self._browser_redirect_robots_allowed, ctx.page,
+                        respect_robots=respects_robots(self.config, self.settings),
+                    ),
+                )
             options = {}
             if getattr(policy.guard, "bridge", None) is None:
                 proxy = getattr(ctx, "proxy_info", None)
