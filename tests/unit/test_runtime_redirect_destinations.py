@@ -58,6 +58,7 @@ async def test_runtime_robots_cache_miss_preserves_configured_headers(monkeypatc
         return Fetched(url, url, 200)
     monkeypatch.setattr("app.jobs.discovery.robots_from", robots)
     instance = SimpleNamespace(config={"headers": {"X-Fixture": "retained"}}, robots={},
+        settings=SimpleNamespace(robots_override_allowed=False),
         throttle=SimpleNamespace(set_crawl_delay=lambda *a: None),
         _redirect_http_client=SimpleNamespace(fetch_auxiliary=fetch))
     assert not await JobRunner._http_redirect_robots_allowed(instance, ORIGIN + "/list/blocked")
