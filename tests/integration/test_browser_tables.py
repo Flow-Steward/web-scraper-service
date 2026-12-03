@@ -559,6 +559,32 @@ async def test_native_table_http500_is_optional_unknown_or_required_failure(reso
         svc.db.close()
 
 
+@pytest.mark.parametrize('resource_page', ['camoufox'], indirect=True)
+@pytest.mark.parametrize(('path', 'complete'), [('/http500', False), ('/page', True)])
+async def test_firefox_early_pager_waits_for_new_table_rows(resource_page, native_resources, path, complete):
+    from app.fetching.document_policy import NativeDocumentPolicy
+
+    page, guard, _ = resource_page
+    page.context._wss_table_owned = True
+    policy = NativeDocumentPolicy(guard)
+    page._wss_native_document_policy = policy
+    page.on('close', policy.begin_close)
+    action = (
+        "document.querySelector('.current').textContent='2';next.disabled=true;"
+        f"setTimeout(()=>fetch({path!r}).then(response=>{{if(response.ok)body.innerHTML=rows;}}),1200)"
+    )
+    await page.set_content(table_html(pages=2, action=action))
+    try:
+        result = await api()(page, SOURCE)
+        assert ('GET', path) in native_resources[2][1:]
+        assert result['complete'] is complete
+        assert result['rows'] == [['Mock A', '2011-09', '']] * (2 if complete else 1)
+        if not complete:
+            assert result['reason'] in {'table_http_failed', 'table_request_failed'}
+    finally:
+        await policy.close()
+
+
 @pytest.mark.parametrize('caller', ['runtime', 'setup'])
 async def test_overlapping_table_sources_restart_guarded_original_document(listing_page, tmp_path, monkeypatch, caller):
     from types import SimpleNamespace
