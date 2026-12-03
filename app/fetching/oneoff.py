@@ -556,17 +556,33 @@ class BrowserSession:
         return result
 
     def _record_failure(self, url: str, trace: dict, html: str) -> None:
+        from urllib.parse import urlsplit
+
         host = host_label(url)
         if host in self.failures:
             return
+
+        def challenge_frame(frame_url: str) -> bool:
+            try:
+                parsed = urlsplit(frame_url)
+                if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                        or (parsed.port is not None and not 1 <= parsed.port <= 65535)):
+                    return False
+                return (parsed.hostname == "challenges.cloudflare.com"
+                        or parsed.path == "/cdn-cgi/challenge-platform"
+                        or parsed.path.startswith("/cdn-cgi/challenge-platform/"))
+            except (TypeError, ValueError):
+                return False
+
         low = (html or "")[:300_000].lower()
         frames = []
         try:
-            frames = [(f.url or "").lower() for f in self.page.frames]
+            frames = [f.url or "" for f in self.page.frames]
         except Exception:
             pass
+        # Vendor hints describe the failure; they never authorize a destination.
         cloudflare = (any(n.startswith(("cf_", "__cf")) for n in trace.get("cookies") or [])
-                      or any("challenges.cloudflare.com" in u or "/cdn-cgi/challenge-platform" in u for u in frames)
+                      or any(challenge_frame(u) for u in frames)
                       or "_cf_chl_opt" in low or "/cdn-cgi/challenge-platform" in low)
         self.failures[host] = {"host": host, "url": url, "trace": trace, "vendor": "Cloudflare" if cloudflare else None}
 
