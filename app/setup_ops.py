@@ -917,11 +917,23 @@ def _browser_failure_message(exc, page_url=None):
         reason=exc.reason if exc.reason in safe_reasons else 'policy_denied'
         try:scheme=urlsplit(exc.url).scheme
         except (ValueError,TypeError):scheme='other'
-        if scheme not in {'http','https','data','blob','file','about','moz-extension'}:scheme='other'
+        if scheme not in {'http','https','ws','wss','data','blob','file','about','moz-extension'}:scheme='other'
         label+=f': {reason}, scheme={scheme}'
+        diagnostics=getattr(exc,'resource_diagnostics',None)
+        if isinstance(diagnostics,dict):
+            for key,allowed in {
+                'cause':{'malformed_url','malformed_redirect','unsupported_scheme','private_address','validation_timeout','validation_error'},
+                'mode':{'bootstrap','document'},
+            }.items():
+                value=diagnostics.get(key)
+                if isinstance(value,str) and value in allowed:label+=f', {key}={value}'
+            for key in ('bound','economy'):
+                value=diagnostics.get(key)
+                if type(value) is bool:label+=f', {key}={value}'
         if page_url:
             from app.fetching.resources import should_block_resource
-            label+=f', filtered_vendor={should_block_resource(exc.url,page_url,"")}'
+            vendor=should_block_resource(exc.url,page_url,"") if scheme in {'http','https'} else 'unknown'
+            label+=f', filtered_vendor={vendor}'
     return f'browser fetch failed ({label})'
 
 

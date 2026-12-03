@@ -239,25 +239,45 @@ class FirefoxPolicyBridge:
                     and candidate.generation == payload.get("generation") and candidate.guard.active
                     and candidate.guard.generation == candidate.generation):
                 binding = candidate
+        denial_cause = "malformed_url"
         try:
             async with asyncio.timeout(self.IO_TIMEOUT):
                 parts = urlsplit(payload["url"])
-                allowed = not payload.get("invalid", False) and parts.scheme in ("http", "https") and not await url_is_private(payload["url"])
+                if payload.get("invalid", False):
+                    denial_cause, allowed = "malformed_redirect", False
+                elif parts.scheme not in ("http", "https"):
+                    denial_cause, allowed = "unsupported_scheme", False
+                else:
+                    denial_cause = "validation_error"
+                    allowed = not await url_is_private(payload["url"])
+                    if not allowed:
+                        denial_cause = "private_address"
+        except TimeoutError:
+            denial_cause, allowed = "validation_timeout", False
         except Exception:
             allowed = False
+        def refusal(reason, guard):
+            error = DestinationDenied(payload["url"], reason)
+            error.resource_diagnostics = {
+                "cause": denial_cause,
+                "mode": "bootstrap" if self.bootstrap_private_guard else "document",
+                "bound": binding is not None,
+                "economy": getattr(guard, "resource_economy_enabled", False) is True,
+            }
+            return error
         if not allowed and self.bootstrap_private_guard:
             self._bootstrap_denied = True
         if (not allowed and binding is not None and self._tabs.get(tab_id) is binding
                 and binding.guard.active and binding.guard.generation == binding.generation
                 and len(binding.guard.errors) < 32):
-            binding.guard.errors.append(DestinationDenied(payload["url"], "private_resource_redirect"))
+            binding.guard.errors.append(refusal("private_resource_redirect", binding.guard))
         if not allowed and binding is None and self.bootstrap_private_guard:
             # This whole short-lived browser belongs to one clearance attempt.
             # A worker may have no tab ID; its denied request still revokes the
             # attempt rather than permitting cookies from an unproved owner.
             for current in list(self._tabs.values()):
                 if current.guard.active and len(current.guard.errors) < 32:
-                    current.guard.errors.append(DestinationDenied(payload["url"], "private_bootstrap_resource"))
+                    current.guard.errors.append(refusal("private_bootstrap_resource", current.guard))
         if allowed and binding is not None:
             from app.fetching.resources import blocks_native_resource
 
