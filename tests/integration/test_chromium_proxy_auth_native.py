@@ -198,6 +198,7 @@ async def test_connect_rejection_pauses_job_and_approved_resume_collects_once(lo
     run_id = summary["run_id"]
     svc.jobs._set_state(run_id, "running")
     runner = JobRunner(svc, run_id)
+    svc.settings.robots_override_allowed = True
     runner.config["respect_robots"] = False
     runner._persist()
     svc.jobs.runners[run_id] = runner

@@ -182,7 +182,7 @@ Environment variables, all optional except the first:
 | `WSS_PORT`, `WSS_HOST` | `8080`, `0.0.0.0` | Listen address |
 | `WSS_ALLOW_CHALLENGE_CLICK` | `0` | Allow the model-free checkbox click and the bounded native Camoufox challenge form described under Protection; the run must also request `challenge_click` |
 | `WSS_ALLOW_SOLVERS` | `0` | Allow paid challenge solvers (route step `solver`) |
-| `WSS_ALLOW_ROBOTS_OVERRIDE` | `0` | Allow `respect_robots: false` |
+| `WSS_ALLOW_ROBOTS_OVERRIDE` | `1` | Allow an explicit `respect_robots: false`. Set to `0` to prohibit overrides. |
 | `WSS_LIMIT_<NAME>` | contract defaults | Every limit of `GET /health` → `limits`, e.g. `WSS_LIMIT_MAX_PAGES_PER_JOB`, `WSS_LIMIT_MAX_CONCURRENT_JOBS`, `WSS_LIMIT_MAX_RESULT_BYTES` (default 103,809,024 = 99 MiB). Values above the contract ceilings are refused at start |
 | `WSS_RETENTION_RESULT_DAYS` / `_JOB_RECORD_DAYS` / `_STORED_PAGES_DAYS` / `_SAMPLES_HOURS` | 14 / 30 / 7 / 24 | Retention (see "Disk use and clean-up") |
 | `WSS_RETENTION_INTERVAL_SECONDS` | 60 | How often the automatic sweeper runs |

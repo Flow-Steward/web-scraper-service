@@ -51,7 +51,8 @@ def test_auth_classifier_does_not_confuse_target_or_transient_failures(error, st
 
 
 async def make_run(tmp_path, monkeypatch, *, connection_profile=None, config_overrides=None):
-    svc = Service(settings(data_dir=str(tmp_path), secrets_key="fixture-only-key-0123456789abcdef"))
+    svc = Service(settings(data_dir=str(tmp_path), secrets_key="fixture-only-key-0123456789abcdef",
+                           robots_override_allowed=True))
     monkeypatch.setattr("app.settings._settings", svc.settings)
     monkeypatch.setattr("app.fetching.browsers.resolve_browser", lambda _: None)
     monkeypatch.setattr("app.fetching.browsers.browser_presence", lambda: {"camoufox": {"present": True}, "chromium": {"present": True}})

@@ -91,6 +91,11 @@ def selected_tiers(config: dict, profile: dict) -> list[dict]:
     return tiers
 
 
+def respects_robots(config: dict, settings: Settings) -> bool:
+    """Only an explicit request and an operator opt-in permit an override."""
+    return config.get("respect_robots") is not False or not settings.robots_override_allowed
+
+
 async def apply_rules(
     config: dict,
     profile: dict,
@@ -136,7 +141,7 @@ async def apply_rules(
         cfg["use_solver"] = False
         if sources is not None:
             sources["use_solver"] = "service_limit"
-    if cfg.get("respect_robots") is False and not settings.robots_override_allowed:
+    if cfg.get("respect_robots") is False and respects_robots(cfg, settings):
         warnings.append(field_error("respect_robots", "robots_override_not_allowed", "the service does not allow ignoring robots.txt; set to true"))
         cfg["respect_robots"] = True
         if sources is not None:

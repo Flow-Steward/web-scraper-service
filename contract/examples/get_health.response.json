@@ -53,7 +53,7 @@
   "protection": {
     "challenge_click_allowed": false,
     "solvers_allowed": true,
-    "robots_override_allowed": false,
+    "robots_override_allowed": true,
     "steps_allowed": [
       "http",
       "chromium",
