@@ -7,12 +7,13 @@ directory) must do.
 
 ## 2026-12-03 (robots.txt operator policy)
 
-- `respect_robots` remains the HTTP setting and defaults to `true`. A request
-  with `respect_robots: false` requires `WSS_ALLOW_ROBOTS_OVERRIDE=1`.
-  `/v1/config/validate` corrects a denied override with
+- `respect_robots` remains the HTTP setting and defaults to `true`. An explicit
+  `respect_robots: false` in run inputs, site settings, or profile defaults is
+  allowed when `WSS_ALLOW_ROBOTS_OVERRIDE` is unset or `1`. With an explicit
+  `0`, `/v1/config/validate` restores `true` and reports
   `robots_override_not_allowed`. Setup fetches and job execution, including
-  resumed jobs, enforce the current operator setting. `/health` reports it
-  in `protection.robots_override_allowed`.
+  resumed jobs, enforce the current operator policy. `/health` reports it in
+  `protection.robots_override_allowed`.
 - Extension run forms should use a positive opt-in and translate it to the
   existing `respect_robots` HTTP setting. A missing or unchecked opt-in must
   honour robots.txt, including on hosts that submit untouched booleans as false.

@@ -33,7 +33,7 @@ def test_auth_and_conventions(service):
 def test_health_schema(service):
     body = check(service.get("/health"), "job_config.schema.json#/$defs/service_health", 200)
     assert body["service"]["api_versions"] == ["v1"]
-    assert body["protection"]["robots_override_allowed"] is False
+    assert body["protection"]["robots_override_allowed"] is True
     assert body["protection"]["challenge_click_allowed"] is False and body["protection"]["solvers_allowed"] is False
     assert "click" not in body["protection"]["steps_allowed"] and "solver" not in body["protection"]["steps_allowed"]
     assert {b["name"]: b["present"] for b in body["browsers"]} == {"camoufox": True, "chromium": True}
@@ -52,7 +52,7 @@ def test_validate_valid_invalid_and_warnings(service):
                  "job_config.schema.json#/$defs/validate_response", 200)
     assert body["valid"] is False and body["config"] is None
     assert body["errors"] == [{"field": "max_pages", "code": "limit_exceeded", "message": body["errors"][0]["message"], "limit": 100000}]
-    assert {w["code"] for w in body["warnings"]} == {"challenge_click_not_allowed", "solver_not_allowed", "robots_override_not_allowed"}
+    assert {w["code"] for w in body["warnings"]} == {"challenge_click_not_allowed", "solver_not_allowed"}
     # a missing secret is a rule error (200), not a 422
     bad = profile(proxy_tiers=[{"tier": 1, "provider": "generic", "protocol": "http", "host": "127.0.0.1", "port": 8606, "auth_mode": "user_password", "session_mode": "rotating", "username": "u"}])
     body = check(service.post("/v1/config/validate", {"run_inputs": {"site_url": SHOP + "/"}, "profile": bad}), "job_config.schema.json#/$defs/validate_response", 200)

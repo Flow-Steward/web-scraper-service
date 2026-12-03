@@ -58,7 +58,7 @@ def test_rules_errors_and_warnings_all_at_once():
                               "respect_robots": False, "urls": [{"url": "https://a.example/x"}], "required_fields": ["zzz"],
                               "delay_min_seconds": 5, "delay_max_seconds": 1, "url_include": ["("], "headers": {"Cookie": "x"},
                               "use_proxy_tiers": [3]}, {}, {})
-    fixed, errors, warnings = run(apply_rules(merged, {}, settings(), BROWSERS))
+    fixed, errors, warnings = run(apply_rules(merged, {}, settings(robots_override_allowed=False), BROWSERS))
     codes = {e["code"] for e in errors}
     assert {"limit_exceeded", "required_field_not_in_fields", "delay_range_invalid", "pattern_invalid", "header_not_allowed", "proxy_tier_not_configured"} <= codes
     assert next(e for e in errors if e["code"] == "limit_exceeded")["limit"] == 100000

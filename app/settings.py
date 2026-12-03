@@ -95,7 +95,7 @@ class Settings:
     limits: dict[str, int] = field(default_factory=dict)
     challenge_click_allowed: bool = False
     solvers_allowed: bool = False
-    robots_override_allowed: bool = False
+    robots_override_allowed: bool = True
     result_days: int = 14
     job_record_days: int = 30
     stored_pages_days: int = 7
@@ -181,7 +181,7 @@ def load_settings() -> Settings:
         limits=limits,
         challenge_click_allowed=_bool("WSS_ALLOW_CHALLENGE_CLICK", False),
         solvers_allowed=_bool("WSS_ALLOW_SOLVERS", False),
-        robots_override_allowed=_bool("WSS_ALLOW_ROBOTS_OVERRIDE", False),
+        robots_override_allowed=_bool("WSS_ALLOW_ROBOTS_OVERRIDE", True),
         result_days=_int("WSS_RETENTION_RESULT_DAYS", 14, 1),
         job_record_days=_int("WSS_RETENTION_JOB_RECORD_DAYS", 30, 1),
         stored_pages_days=_int("WSS_RETENTION_STORED_PAGES_DAYS", 7, 1),
