@@ -31,6 +31,7 @@ _SNAPSHOT = r"""s => {
     let used = 80 + encode(headers) * 2 + headers.length * 9, rows = [], fragments = [], truncated = null;
     let width = s.expected_width || headers.length || null;
     if (headers.length && width !== headers.length) return {error:'column_mismatch'};
+    const rowIds = s.row_identity ? empties.slice(0, 1).map(s.row_identity) : null;
     const allRows = table.querySelectorAll(s.row_selector);
     for (const row of allRows) {
         if (!visible(row) || empties.some(empty => empty === row || row.contains(empty))) continue;
@@ -44,6 +45,7 @@ _SNAPSHOT = r"""s => {
         if (rows.length >= s.remaining_rows) {truncated='row_limit';break;}
         if (used + size > s.remaining_bytes) {truncated='byte_limit';break;}
         used += size; rows.push(values);fragments.push(fragment);
+        if (rowIds) rowIds.push(s.row_identity(row));
     }
     if (used > s.remaining_bytes) return {error:'byte_limit'};
     let index = 1, next = null;
@@ -59,7 +61,16 @@ _SNAPSHOT = r"""s => {
         const disabled = !!el.disabled || el.getAttribute('aria-disabled') === 'true' || !!el.closest('.disabled, [disabled], [aria-disabled="true"]');
         next = {disabled, visible:visible(el), label:(el.getAttribute('aria-label') || el.textContent || '').trim(), href:el.getAttribute('href')};
     }
-    return {index, headers, rows, fragments, next, used, truncated, width, empty:empties.length > 0, ready:rows.length > 0 || empties.length > 0 || !!truncated};
+    return {index, headers, rows, fragments, next, used, truncated, width, row_ids:rowIds, empty:empties.length > 0, ready:rows.length > 0 || empties.length > 0 || !!truncated};
+}"""
+
+_ROW_IDENTITY = """() => {
+    const ids = new WeakMap();
+    let next = 0;
+    return node => {
+        if (!ids.has(node)) ids.set(node, ++next);
+        return ids.get(node);
+    };
 }"""
 
 _REVALIDATE = r"""(el, expected) => {
@@ -111,6 +122,8 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
     lease = None
     expected_width = None
     pinned_table = None
+    row_identity = None
+    previous_rows = None
     deadline = asyncio.get_running_loop().time() + max_seconds
     stage = 'capture'
     waiting = 'start'
@@ -145,6 +158,14 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
             source['selector'],
         )
 
+    async def read_snapshot():
+        return await page.evaluate(_SNAPSHOT, source | {
+            'remaining_rows': max_rows - len(result['rows']),
+            'remaining_bytes': max_bytes - result['bytes'],
+            'expected_width': expected_width,
+            'row_identity': row_identity,
+        })
+
     async def settled(expected_index):
         nonlocal waiting
         prior = None
@@ -163,7 +184,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 return {'error': 'document_changed'}
             if not await table_is_current():
                 return {'error': 'table_changed'}
-            snapshot = await page.evaluate(_SNAPSHOT, source | {'remaining_rows': max_rows - len(result['rows']), 'remaining_bytes': max_bytes - result['bytes'], 'expected_width': expected_width})
+            snapshot = await read_snapshot()
             if snapshot.get('error'):
                 return snapshot
             if not snapshot.get('loading') and snapshot.get('ready'):
@@ -173,6 +194,13 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                     # visible until its loading indicator/page index changes.
                     if snapshot['index'] != expected_index - 1 or expected_index == 1:
                         return {'error': 'page_sequence'}
+                elif (snapshot['row_ids'], snapshot['rows']) == previous_rows:
+                    # Firefox can update the pager before its request reaches
+                    # either network observer. Wait for fresh rows or a native
+                    # failure within the existing deadline. A re-render can
+                    # legitimately preserve every cell value.
+                    waiting = 'new_rows'
+                    prior, stable_since = None, None
                 else:
                     waiting = 'dom_stability'
                     signature = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
@@ -185,7 +213,7 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                                 return {'error': 'time_limit'}
                             if lease.load_failure:
                                 return {'error': lease.load_failure}
-                            verified = await page.evaluate(_SNAPSHOT, source | {'remaining_rows': max_rows - len(result['rows']), 'remaining_bytes': max_bytes - result['bytes'], 'expected_width': expected_width})
+                            verified = await read_snapshot()
                             lease.raise_if_denied()
                             if json.dumps(verified, ensure_ascii=False, sort_keys=True) == signature:
                                 return snapshot
@@ -229,6 +257,8 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
             if not await quiet():
                 return stop('time_limit')
             pinned_table = await page.locator(source['selector']).element_handle(timeout=max_seconds * 1000)
+            if source.get('next_selector') and getattr(lease.guard, 'bridge', None) is not None:
+                row_identity = await page.evaluate_handle(_ROW_IDENTITY)
             index = 1
             while True:
                 stage = 'settle_page'
@@ -302,6 +332,8 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                             logging.getLogger(__name__).info('table input diagnostics unavailable error_type=%s',type(exc).__name__)
                     if element is not None:
                         await element.dispose()
+                if row_identity is not None:
+                    previous_rows = (snapshot['row_ids'], snapshot['rows'])
                 index += 1
     except TimeoutError:
         return stop((lease.stop_reason if lease else None) or 'time_limit')
@@ -346,10 +378,11 @@ async def collect_table(page, source: dict, *, before_action=None, cancelled=Non
                 logging.getLogger(__name__).info('table state diagnostics %s',json.dumps(state,separators=(',',':')))
             except Exception as exc:
                 logging.getLogger(__name__).info('table state diagnostics unavailable error_type=%s',type(exc).__name__)
-        if pinned_table is not None:
-            try:
-                await pinned_table.dispose()
-            except Exception:
-                pass
+        for handle in (row_identity, pinned_table):
+            if handle is not None:
+                try:
+                    await handle.dispose()
+                except Exception:
+                    pass
         # The lease deliberately remains armed. Its native policy destroys the
         # old document and drains/cancels requests before releasing enforcement.

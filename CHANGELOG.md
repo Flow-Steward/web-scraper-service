@@ -9,6 +9,8 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
 - Extraction regexes have an execution budget. Mapping checks and run warnings
   report timeouts while allowing configured fallbacks. Image `srcset` parsing
   skips malformed candidates and keeps valid alternatives.
+- Firefox table capture waits for refreshed rows when the pager advances ahead
+  of the browser request. Refreshed rows retain repeated values.
 
 - Failed-run recollection recovers durable queued, backlog and stored work,
   including an unadmitted recovery seed suffix after a linked run also fails.
