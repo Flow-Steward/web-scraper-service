@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 
 from crawlee.errors import RequestThrottledError
 
+from app.core.config import respects_robots
 from app.core.db import dumps, loads
 from app.core.ids import new_id
 from app.core.netguard import url_is_private
@@ -602,7 +603,7 @@ class JobRunner:
         return robots
 
     async def robots_allowed(self, url: str) -> bool:
-        if not self.config.get("respect_robots", True):
+        if not respects_robots(self.config, self.settings):
             return True
         robots = await self._robots_for(url)
         if robots is None:
@@ -2198,7 +2199,7 @@ class JobRunner:
         )
 
     async def _browser_redirect_robots_allowed(self, page, target):
-        if not self.config.get("respect_robots", True):
+        if not respects_robots(self.config, self.settings):
             return True
         from app.fetching.destinations import document_destination_allowed
         from app.fetching.oneoff import context_get
@@ -2226,7 +2227,7 @@ class JobRunner:
         return robots is None or robots.is_allowed(target)
 
     async def _http_redirect_robots_allowed(self, target):
-        if not self.config.get("respect_robots", True):
+        if not respects_robots(self.config, self.settings):
             return True
         from app.jobs.discovery import _origin, robots_from
 

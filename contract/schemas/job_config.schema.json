@@ -350,7 +350,7 @@
     },
     "respect_robots": {
       "type": "boolean",
-      "description": "Honour robots.txt. `false` is ignored with warning `robots_override_not_allowed` unless the service allows an override.",
+      "description": "Honour robots.txt. A `false` request requires the service operator to enable WSS_ALLOW_ROBOTS_OVERRIDE. Validation without that permission retains `true` and reports `robots_override_not_allowed`. Execution also checks the operator setting.",
       "default": true
     },
     "rebuild_mapping": {
@@ -1011,7 +1011,7 @@
               "$ref": "#/$defs/unset"
             }
           ],
-          "description": "Honour robots.txt. `false` is ignored with warning `robots_override_not_allowed` unless the service allows an override."
+          "description": "Honour robots.txt. A `false` request requires the service operator to enable WSS_ALLOW_ROBOTS_OVERRIDE. Validation without that permission retains `true` and reports `robots_override_not_allowed`. Execution also checks the operator setting."
         },
         "rebuild_mapping": {
           "anyOf": [
@@ -1727,7 +1727,8 @@
             },
             "robots_override_allowed": {
               "type": "boolean",
-              "default": false
+              "default": false,
+              "description": "The operator setting WSS_ALLOW_ROBOTS_OVERRIDE, disabled by default."
             },
             "steps_allowed": {
               "type": "array",

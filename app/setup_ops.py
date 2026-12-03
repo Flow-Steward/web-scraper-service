@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from app.core.config import selected_tiers
+from app.core.config import respects_robots, selected_tiers
 from app.core.errors import ApiError, field_error, validation_failed
 from app.core.ids import new_id
 from app.core.netguard import url_is_private
@@ -225,7 +225,7 @@ class SetupFetch:
         from app.jobs.discovery import _origin
 
         async def robots_allowed(destination):
-            if not self.config.get("respect_robots", True):
+            if not respects_robots(self.config, self.svc.settings):
                 return True
             origin = _origin(destination)
             if origin not in self._navigation_robots:

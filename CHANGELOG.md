@@ -6,6 +6,9 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
 
 ## 0.2.2-dev.17 (unreleased)
 
+- Enforce the operator’s robots.txt override policy during setup fetches and
+  job execution, including resumed jobs. Health reports the configured policy.
+
 - Extraction regexes have an execution budget. Mapping checks and run warnings
   report timeouts while allowing configured fallbacks. Image `srcset` parsing
   skips malformed candidates and keeps valid alternatives.

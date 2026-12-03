@@ -5,6 +5,18 @@ and clarified text. Nullable fields introduced below require consumers to handle
 the extension (`flowsteward.web-scraper`, which keeps a copy of this
 directory) must do.
 
+## 2026-12-03 (robots.txt operator policy)
+
+- `respect_robots` remains the HTTP setting and defaults to `true`. A request
+  with `respect_robots: false` requires `WSS_ALLOW_ROBOTS_OVERRIDE=1`.
+  `/v1/config/validate` corrects a denied override with
+  `robots_override_not_allowed`. Setup fetches and job execution, including
+  resumed jobs, enforce the current operator setting. `/health` reports it
+  in `protection.robots_override_allowed`.
+- Extension run forms should use a positive opt-in and translate it to the
+  existing `respect_robots` HTTP setting. A missing or unchecked opt-in must
+  honour robots.txt, including on hosts that submit untouched booleans as false.
+
 ## 2026-11-25 (scoped sources and browser tables)
 
 - Job settings add optional `sitemap_source_include` / `sitemap_source_exclude`

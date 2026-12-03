@@ -33,6 +33,7 @@ def test_auth_and_conventions(service):
 def test_health_schema(service):
     body = check(service.get("/health"), "job_config.schema.json#/$defs/service_health", 200)
     assert body["service"]["api_versions"] == ["v1"]
+    assert body["protection"]["robots_override_allowed"] is False
     assert body["protection"]["challenge_click_allowed"] is False and body["protection"]["solvers_allowed"] is False
     assert "click" not in body["protection"]["steps_allowed"] and "solver" not in body["protection"]["steps_allowed"]
     assert {b["name"]: b["present"] for b in body["browsers"]} == {"camoufox": True, "chromium": True}
