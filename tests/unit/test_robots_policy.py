@@ -35,7 +35,11 @@ async def test_persisted_request_still_needs_operator_permission(robots_policy):
 @pytest.mark.parametrize("source", [None, "run_inputs", "site_settings", "profile_defaults"])
 async def test_validate_respects_explicit_opt_in_and_operator_policy(monkeypatch, robots_policy, source):
     settings, permitted = robots_policy
-    layers = {"run_inputs": {"site_url": "https://example.test/"}, "site_settings": {}, "profile_defaults": {}}
+    layers = {
+        "run_inputs": {"site_url": "https://example.test/", "browser": "auto"},
+        "site_settings": {},
+        "profile_defaults": {},
+    }
     if source is not None:
         layers[source]["respect_robots"] = False
     monkeypatch.setattr("app.core.config.url_is_private", AsyncMock(return_value=False))
