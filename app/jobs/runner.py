@@ -51,6 +51,7 @@ from app.core.url_patterns import (
     UrlPattern, UrlPatternBatch, UrlPatternError, compile_patterns, matches_any,
     url_batch, url_pattern_batch, url_policy,
 )
+from app.extraction.transforms import REGEX_TIMEOUT_MESSAGE
 from app.extraction.pricing import annotate as annotate_price, plain as plain_prices, price_field, price_view
 from app.jobs import softerror
 from app.extraction.distill import sample_doc, suggest_template_id
@@ -2418,6 +2419,11 @@ class JobRunner:
             # The private receipt makes missing replay evidence explicit.
             receipt["reason"] = "write_failed"
 
+    def _mark_regex_timeouts(self, fields, url, template_id):
+        if fields:
+            self.add_error("pattern_timeout", REGEX_TIMEOUT_MESSAGE + " Fields: " + ", ".join(fields),
+                           url=url, template_id=template_id, severity="warning")
+
     def _mark_table_partial(self, url=None):
         if not self.rt.get("table_partial"):
             self.add_error("table_partial", "Optional table data is incomplete; see record table_coverage for unknown fields.",
@@ -2607,6 +2613,7 @@ class JobRunner:
             out["page_class"] = "not_target"  # crawled only to discover links (outside url_include / without target_page_selector)
         elif tmpl is not None:
             ext = apply_mapping(tmpl, page, self.config["extraction_mode"])
+            timed_out_fields = {name for name, errors in ext.errors.items() if REGEX_TIMEOUT_MESSAGE in errors}
             rows = self._variant_rows_static(tmpl, ext.data, page)
             if tmpl.get("variants"):
                 from app.extraction.variants import resolve, variant_rows
@@ -2619,8 +2626,10 @@ class JobRunner:
                     (vinfo or {}).get("kind"),
                     page.base_url,
                     page=page,
+                    timed_out_fields=timed_out_fields,
                 )
                 out["variants"] = {"count": len(variants), "source": (vinfo or {}).get("kind")}
+            out["regex_timeouts"] = sorted(timed_out_fields)
             required = required_set(tmpl, self.config.get("required_fields") or [])
             from app.extraction.record_filter import record_filter_missing, record_matches
 
@@ -2943,6 +2952,7 @@ class JobRunner:
         bw.append([1 if cls == "blocked" else 0, item_host])
         del bw[: -self.settings.block_window_pages]
         tid = item.get("template_id")
+        self._mark_regex_timeouts(item.get("regex_timeouts"), canonical, tid)
         if cls == "extracted":
             if item.get("table_partial"):
                 self._mark_table_partial(canonical)
@@ -3606,7 +3616,10 @@ class JobRunner:
 
         # stored pages: the in-page variant sources only (a shop-JSON source needs the live page)
         variants, vinfo = resolve_in_page(page, tmpl.get("variants"))
-        rows = variant_rows(tmpl, ext.data, variants, (vinfo or {}).get("kind"), page.base_url, page=page)
+        timed_out_fields = {name for name, errors in ext.errors.items() if REGEX_TIMEOUT_MESSAGE in errors}
+        rows = variant_rows(tmpl, ext.data, variants, (vinfo or {}).get("kind"), page.base_url,
+                            page=page, timed_out_fields=timed_out_fields)
+        self._mark_regex_timeouts(sorted(timed_out_fields), d["url"], tmpl["template_id"])
         required = required_set(tmpl, self.config.get("required_fields") or [])
         from app.extraction.record_filter import record_filter_missing, record_matches
 

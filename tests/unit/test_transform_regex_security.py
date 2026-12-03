@@ -87,8 +87,8 @@ def test_replace_preserves_backreferences_count_empty_matches_and_invalid_templa
         ("a.jpg,b.jpg 2x", "b.jpg"),
         ("a.jpg 1x, data:image/png;base64,AAAA 2x", "data:image/png;base64,AAAA"),
         ("data:image/svg+xml,%3Csvg,%3E 2x, b.jpg 1x", "data:image/svg+xml,%3Csvg,%3E"),
-        ("invalid.jpg bogus, b.jpg 2x", None),
-        ("a.jpg 2x, invalid.jpg 2q", None),
+        ("invalid.jpg bogus, b.jpg 2x", "b.jpg"),
+        ("a.jpg 2x, invalid.jpg 2q", "a.jpg"),
         ("", None),
     ],
 )
@@ -110,3 +110,47 @@ def test_ordinary_long_subjects_are_not_truncated():
 @pytest.mark.parametrize("op", ["regex_extract", "regex_replace"])
 def test_over_nested_invalid_patterns_fail_the_field(op):
     assert apply_transform("a", {"op": op, "pattern": "(" * 200 + "a" + ")" * 199}, None) is None
+
+
+@pytest.mark.parametrize("op, method", [("regex_extract", "search"), ("regex_replace", "sub")])
+def test_mapping_timeout_is_reported_even_when_fallback_succeeds(monkeypatch, op, method):
+    from unittest.mock import Mock
+
+    from app.extraction.mapping import apply_mapping
+    from app.extraction.page import Page
+    from app.extraction.transforms import REGEX_TIMEOUT_MESSAGE
+
+    compiled = Mock()
+    getattr(compiled, method).side_effect = TimeoutError
+    monkeypatch.setattr("app.extraction.transforms._compile_transform_pattern", lambda _: compiled)
+    mapping = {
+        "template_id": "example",
+        "fields": [{"name": "title", "type": "text", "sources": [
+            {"kind": "css", "selector": "h1", "extract": "text",
+             "transforms": [{"op": op, "pattern": "(Sample)"}]},
+            {"kind": "css", "selector": "h2", "extract": "text"},
+        ]}],
+    }
+    page = Page("<h1>Sample</h1><h2>Fallback</h2>", "https://example.test/product")
+    result = apply_mapping(mapping, page)
+    assert result.data["title"] == "Fallback"
+    assert result.errors["title"] == [REGEX_TIMEOUT_MESSAGE]
+
+
+def test_variant_regex_timeout_reports_the_affected_field(monkeypatch):
+    from unittest.mock import Mock
+
+    from app.extraction.variants import variant_rows
+
+    compiled = Mock()
+    compiled.search.side_effect = TimeoutError
+    monkeypatch.setattr("app.extraction.transforms._compile_transform_pattern", lambda _: compiled)
+    mapping = {"variants": {"fields": [{
+        "name": "label", "path": "label", "type": "text",
+        "transforms": [{"op": "regex_extract", "pattern": "(Sample)"}],
+    }]}}
+    timed_out = set()
+    rows = variant_rows(mapping, {"label": "Fallback"}, [{"label": "Sample"}], None,
+                        "https://example.test/product", timed_out_fields=timed_out)
+    assert rows[0][0]["label"] == "Fallback"
+    assert timed_out == {"label"}

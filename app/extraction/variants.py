@@ -597,13 +597,17 @@ def variant_field_names(mapping: dict) -> list[str]:
 
 
 def apply_variant(
-    mapping: dict, data: dict, variant: dict, base_url: str, *, page=None
+    mapping: dict, data: dict, variant: dict, base_url: str, *, page=None, timed_out_fields: set[str] | None = None
 ) -> tuple[dict, dict]:
     """The record data of one variant (page fields, the variant's values over them) and the
     per-field fill of the variant fields."""
     from app.extraction.transforms import apply_transform, coerce
 
     def coerce_item(value, spec, ftype):
+        def record_timeout():
+            if timed_out_fields is not None:
+                timed_out_fields.add(spec["name"])
+
         if value is None or isinstance(value, (dict, list)):
             return None
         if spec.get("transforms"):
@@ -620,7 +624,7 @@ def apply_variant(
                 if s is None:
                     break
                 s = apply_transform(
-                    s if isinstance(s, str) else str(s), transform, base_url
+                    s if isinstance(s, str) else str(s), transform, base_url, on_regex_timeout=record_timeout
                 )
             value = s
         return coerce(value, ftype, base_url)
@@ -942,6 +946,7 @@ def variant_rows(
     base_url: str,
     *,
     page=None,
+    timed_out_fields: set[str] | None = None,
 ) -> list[tuple[dict, dict | None, dict]]:
     """(data, variant meta or None, per-variant-field fill) per record of a page: one row per
     variant, or one row without variant meta when the page has no variants."""
@@ -955,7 +960,7 @@ def variant_rows(
         return [(base, None, {})]
     rows = []
     for i, v in enumerate(variants):
-        data, filled = apply_variant(mapping, base, v, base_url, page=page)
+        data, filled = apply_variant(mapping, base, v, base_url, page=page, timed_out_fields=timed_out_fields)
         meta = variant_meta(v, i, len(variants), kind or "") if len(variants) > 1 or v.get("options") else None
         rows.append((data, meta, filled))
     return rows

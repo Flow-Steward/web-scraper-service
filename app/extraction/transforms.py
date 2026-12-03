@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date
 from functools import lru_cache
 from typing import Any
@@ -43,6 +44,7 @@ FALSE_WORDS = {"false", "no", "n", "0", "off", "nein"}
 TRUE_AVAIL = ("instock", "instoreonly", "onlineonly", "limitedavailability", "preorder")
 FALSE_AVAIL = ("outofstock", "soldout", "discontinued")
 TRANSFORM_REGEX_SECONDS = 0.020
+REGEX_TIMEOUT_MESSAGE = "Extraction regular expression exceeded its execution budget."
 
 
 @lru_cache(maxsize=256)
@@ -57,10 +59,16 @@ def trim(value: str) -> str:
     return WS_RE.sub(" ", value).strip()
 
 
-def regex_extract(value: str, pattern: str, group: int = 1) -> str | None:
+def regex_extract(
+    value: str, pattern: str, group: int = 1, *, on_timeout: Callable[[], None] | None = None
+) -> str | None:
     try:
         match = _compile_transform_pattern(pattern).search(value, timeout=TRANSFORM_REGEX_SECONDS)
-    except (re.error, regex.error, TimeoutError, RecursionError, OverflowError):
+    except TimeoutError:
+        if on_timeout is not None:
+            on_timeout()
+        return None
+    except (re.error, regex.error, RecursionError, OverflowError):
         return None
     if not match:
         return None
@@ -289,7 +297,7 @@ def srcset_largest(value: str) -> str | None:
                 cursor += 1
         match = SRCSET_DESCRIPTOR.fullmatch(descriptor) if descriptor else None
         if not url or (descriptor and match is None):
-            return None
+            continue
         num = float(match.group(1)) if match else 1.0
         key = (1, num) if match and match.group(2) == "w" else (0, num)
         if key > best_key:
@@ -297,20 +305,28 @@ def srcset_largest(value: str) -> str | None:
     return best
 
 
-def regex_replace(value: str, pattern: str, replacement: str, count: int = 0) -> str | None:
+def regex_replace(
+    value: str, pattern: str, replacement: str, count: int = 0, *, on_timeout: Callable[[], None] | None = None
+) -> str | None:
     """``re.sub`` (``\\1`` back-references allowed): e.g. remove ``-300x300`` from a thumbnail URL."""
     try:
         return _compile_transform_pattern(pattern).sub(
             replacement, value, count=count, timeout=TRANSFORM_REGEX_SECONDS,
         )
-    except (re.error, regex.error, TimeoutError, IndexError, RecursionError, OverflowError):
+    except TimeoutError:
+        if on_timeout is not None:
+            on_timeout()
+        return None
+    except (re.error, regex.error, IndexError, RecursionError, OverflowError):
         return None
 
 
-def apply_transform(value: str, spec: dict, base_url: str | None) -> Any:
+def apply_transform(
+    value: str, spec: dict, base_url: str | None, *, on_regex_timeout: Callable[[], None] | None = None
+) -> Any:
     op = spec["op"]
     if op == "regex_replace":
-        return regex_replace(value, spec["pattern"], spec.get("replacement", ""), int(spec.get("count", 0)))
+        return regex_replace(value, spec["pattern"], spec.get("replacement", ""), int(spec.get("count", 0)), on_timeout=on_regex_timeout)
     if op == "srcset_largest":
         return srcset_largest(value)
     if op == "join":
@@ -318,7 +334,7 @@ def apply_transform(value: str, spec: dict, base_url: str | None) -> Any:
     if op == "trim":
         return trim(value)
     if op == "regex_extract":
-        return regex_extract(value, spec["pattern"], spec.get("group", 1))
+        return regex_extract(value, spec["pattern"], spec.get("group", 1), on_timeout=on_regex_timeout)
     if op == "number":
         return number(value, spec.get("decimal_separator", "auto"))
     if op == "price":

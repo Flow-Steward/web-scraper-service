@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import Any
 
 from lxml import etree
 
 from app.extraction.page import Page
-from app.extraction.transforms import apply_transform, coerce
+from app.extraction.transforms import REGEX_TIMEOUT_MESSAGE, apply_transform, coerce
 from app.core.url_patterns import compile_patterns, matches_any, url_policy
 
 _NO = object()
@@ -220,7 +221,9 @@ def _pairs_from_structured(values: list[Any]) -> dict[str, str]:
     return out
 
 
-def _run_source(page: Page, source: dict, field_type: str, multiple: bool) -> list[Any]:
+def _run_source(
+    page: Page, source: dict, field_type: str, multiple: bool, *, on_regex_timeout: Callable[[], None] | None = None
+) -> list[Any]:
     kind = source["kind"]
     if kind == "browser_table":
         from app.extraction.tables import capture_for
@@ -256,7 +259,7 @@ def _run_source(page: Page, source: dict, field_type: str, multiple: bool) -> li
                     break
                 if not isinstance(out, str):
                     out = str(int(out)) if isinstance(out, float) and out.is_integer() else str(out)
-                out = apply_transform(out, spec, page.base_url)
+                out = apply_transform(out, spec, page.base_url, on_regex_timeout=on_regex_timeout)
             out = coerce(out, field_type, page.base_url)
         if out is not None:
             values.append(out)
@@ -273,6 +276,11 @@ def _join_spec(source: dict) -> dict | None:
 def extract_field(page: Page, spec: dict, extraction_mode: str) -> FieldOutcome:
     multiple = bool(spec.get("multiple"))
     errors: list[str] = []
+
+    def record_timeout():
+        if REGEX_TIMEOUT_MESSAGE not in errors:
+            errors.append(REGEX_TIMEOUT_MESSAGE)
+
     for idx, source in enumerate(spec.get("sources") or []):
         if not source_allowed(source["kind"], extraction_mode):
             continue
@@ -284,7 +292,9 @@ def extract_field(page: Page, spec: dict, extraction_mode: str) -> FieldOutcome:
                 return FieldOutcome(None, idx, ["browser_table: " + captured.get("reason", "uncaptured") + "; collect new samples with matching table_sources before testing"])
         join = _join_spec(source)
         try:
-            values = _run_source(page, source, spec["type"], multiple or join is not None)
+            values = _run_source(
+                page, source, spec["type"], multiple or join is not None, on_regex_timeout=record_timeout
+            )
         except Exception as exc:  # a broken source must not break the page
             errors.append(f"source {idx}: {type(exc).__name__}")
             continue

@@ -1651,6 +1651,8 @@ def _css_ok(selector: str) -> bool:
 
 
 async def mapping_test(svc, body: dict) -> dict:
+    from app.extraction.transforms import REGEX_TIMEOUT_MESSAGE
+
     mappings = body["mappings"]
     errors = []
     for i, m in enumerate(mappings):
@@ -1676,6 +1678,7 @@ async def mapping_test(svc, body: dict) -> dict:
         m["template_id"]: [] for m in ordered
     }
     sample_results = []
+    warnings: list[dict] = []
     unmatched = []
     per_variant: dict[str, list] = {}
     checks: dict[str, dict] = {}  # per sample, the page's price signal and variant data
@@ -1718,6 +1721,7 @@ async def mapping_test(svc, body: dict) -> dict:
                 return _c.get(url)
 
             variants, vinfo = await resolve(page, tmpl["variants"], stored_json)
+            timed_out_fields: set[str] = set()
             rows = variant_rows(
                 tmpl,
                 ext.data,
@@ -1725,7 +1729,10 @@ async def mapping_test(svc, body: dict) -> dict:
                 (vinfo or {}).get("kind"),
                 page.base_url,
                 page=page,
+                timed_out_fields=timed_out_fields,
             )
+            for name in sorted(timed_out_fields):
+                warnings.append(field_error(f"variants.{name}", "pattern_timeout", f"Sample {sid}: {REGEX_TIMEOUT_MESSAGE}"))
             from app.extraction.record_filter import (
                 record_filter_missing,
                 record_matches,
@@ -1821,7 +1828,6 @@ async def mapping_test(svc, body: dict) -> dict:
                 checks[sid]["mismatch"] = (float(mapped), stated[0], stated[1])
         sample_results.append(result)
     templates = []
-    warnings: list[dict] = []
     any_matched = False
     all_passed = True
     for m in ordered:
