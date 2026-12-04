@@ -4,7 +4,7 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
 `app/settings.py` and the release tags `vX.Y.Z`. Changes to the HTTP API are listed in
 `contract/CHANGES.md`.
 
-## 0.2.2 (2026-12-05)
+## 0.2.2 (2026-12-04)
 
 - **Re-enter stored job secrets after upgrading.** The service now uses
   HMAC-SHA256 to identify encryption keys. Resume affected runs with their proxy,

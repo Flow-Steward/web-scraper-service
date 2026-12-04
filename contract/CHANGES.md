@@ -5,7 +5,7 @@ and clarified text. Nullable fields introduced below require consumers to handle
 the extension (`flowsteward.web-scraper`, which keeps a copy of this
 directory) must do.
 
-## 2026-12-05 (service 0.2.2)
+## 2026-12-04 (service 0.2.2)
 
 - Stored job credentials from earlier service versions must be supplied again.
   `/health` counts affected runs in `secrets_key.undecryptable_jobs`. Use the
