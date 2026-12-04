@@ -5,6 +5,20 @@ and clarified text. Nullable fields introduced below require consumers to handle
 the extension (`flowsteward.web-scraper`, which keeps a copy of this
 directory) must do.
 
+## 2026-12-05 (service 0.2.2)
+
+- Stored job credentials from earlier service versions must be supplied again.
+  `/health` counts affected runs in `secrets_key.undecryptable_jobs`. Use the
+  existing Resume inputs to replace credentials for affected runs.
+- Firefox waits for refreshed table rows when the pager advances before the
+  data arrives. `table_coverage` and optional table failure reporting retain
+  their response shapes.
+- Browser setup diagnostics may include a bounded denial reason, request scheme,
+  policy mode and ownership. These details omit resource URLs and credentials.
+- The robots.txt policy below takes effect in 0.2.2. Extension maintainers should
+  synchronize `schemas/job_config.schema.json`, including the default for
+  `protection.robots_override_allowed`.
+
 ## 2026-12-03 (robots.txt operator policy)
 
 - `respect_robots` remains the HTTP setting and defaults to `true`. An explicit

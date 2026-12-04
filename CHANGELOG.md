@@ -4,9 +4,9 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
 `app/settings.py` and the release tags `vX.Y.Z`. Changes to the HTTP API are listed in
 `contract/CHANGES.md`.
 
-## 0.2.2-dev.17 (unreleased)
+## 0.2.2 (2026-12-05)
 
-- Stored job secrets must be entered again because the service now uses
+- **Re-enter stored job secrets after upgrading.** The service now uses
   HMAC-SHA256 to identify encryption keys. Resume affected runs with their proxy,
   solver or webhook credentials as applicable.
 - Runs honour robots.txt by default. Explicit overrides are available without
@@ -18,6 +18,8 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
   skips malformed candidates and keeps valid alternatives.
 - Firefox table capture waits for refreshed rows when the pager advances ahead
   of the browser request. Refreshed rows retain repeated values.
+- Native browser setup reports bounded denial causes with the request scheme,
+  policy mode and ownership. Diagnostics keep URLs and credentials private.
 
 - Failed-run recollection recovers durable queued, backlog and stored work,
   including an unadmitted recovery seed suffix after a linked run also fails.

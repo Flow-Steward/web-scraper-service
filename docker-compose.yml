@@ -17,12 +17,12 @@ name: web-scraper
 services:
   web-scraper:
     build:
-      context: "https://github.com/Flow-Steward/web-scraper-service.git#v0.2.1"
+      context: "https://github.com/Flow-Steward/web-scraper-service.git#v0.2.2"
       target: runtime
       args:
-        WSS_VERSION: "0.2.1"
+        WSS_VERSION: "0.2.2"
     # a local image name only: built here when missing, never pulled
-    image: web-scraper-service:0.2.1
+    image: web-scraper-service:0.2.2
     pull_policy: never
     env_file: .env
     environment:

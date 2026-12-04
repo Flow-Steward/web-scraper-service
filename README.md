@@ -18,7 +18,7 @@ JSON Lines result file. The extension `flowsteward.web-scraper` calls it over HT
 | `release-notes/`, `CHANGELOG.md` | Release notes per version and the change log |
 | `NOTICE` | Third-party licences |
 
-Version **0.2.1**. `GET /health` reports it as `service.version`.
+Version **0.2.2**. `GET /health` reports it as `service.version`.
 
 ## Run with Docker Compose (recommended)
 
@@ -37,8 +37,8 @@ published. Two files are all you need:
    curl -fsSLO https://raw.githubusercontent.com/Flow-Steward/web-scraper-service/main/docker-compose.yml
    curl -fsSL -o .env https://raw.githubusercontent.com/Flow-Steward/web-scraper-service/main/.env.example
    # or the release assets:
-   # curl -fsSLO https://github.com/Flow-Steward/web-scraper-service/releases/download/v0.2.1/docker-compose.yml
-   # curl -fsSL -o .env https://github.com/Flow-Steward/web-scraper-service/releases/download/v0.2.1/env.example
+   # curl -fsSLO https://github.com/Flow-Steward/web-scraper-service/releases/download/v0.2.2/docker-compose.yml
+   # curl -fsSL -o .env https://github.com/Flow-Steward/web-scraper-service/releases/download/v0.2.2/env.example
    ```
 
 2. **Fill `.env`.** Set the two required values (one command each generates them) and keep
@@ -73,7 +73,7 @@ published. Two files are all you need:
    docker compose exec web-scraper python -c "import os,urllib.request as u;print(u.urlopen(u.Request('http://127.0.0.1:8080/health',headers={'Authorization':'Bearer '+os.environ['WSS_API_TOKEN']})).read().decode())"
    ```
 
-   `/health` reports `service.version` `0.2.1` and both browsers (`chromium`,
+   `/health` reports `service.version` `0.2.2` and both browsers (`chromium`,
    `camoufox`) with `present: true`. Every route, `/health` included, needs
    `Authorization: Bearer <token>`; without it the answer is `401`.
 
@@ -120,14 +120,14 @@ profile must then be an address of Flow Steward that the service can reach.
 ### Without Compose
 
 ```bash
-docker build --target runtime --build-arg WSS_VERSION=0.2.1 \
-  -t web-scraper-service:0.2.1 https://github.com/Flow-Steward/web-scraper-service.git#v0.2.1
+docker build --target runtime --build-arg WSS_VERSION=0.2.2 \
+  -t web-scraper-service:0.2.2 https://github.com/Flow-Steward/web-scraper-service.git#v0.2.2
 
 docker run -d --name web-scraper --restart unless-stopped \
   --shm-size 1g --memory 3g --stop-timeout 90 \
   --log-driver json-file --log-opt max-size=20m --log-opt max-file=5 \
   --env-file .env --network flow-steward_default \
-  -v web-scraper-data:/data web-scraper-service:0.2.1
+  -v web-scraper-data:/data web-scraper-service:0.2.2
 ```
 
 Keep the log options (see "Disk use and clean-up").
