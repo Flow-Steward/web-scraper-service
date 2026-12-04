@@ -283,45 +283,52 @@ def test_sitemap_parser_index_urlset_text_gzip():
 
 
 # ---------------------------------------------------------------- key derivation
-def test_secret_store_requires_new_credentials_for_legacy_rows(tmp_path):
+@pytest.mark.parametrize(
+    ("run_id", "old_key_id", "ciphertext_hex"),
+    [
+        pytest.param(
+            "run_legacy", "9166f21f6be2acdd",
+            "96b3fa697018091cea325cb5020c9542004c12dfbc16a660cfc66144c11433390198e0646dcbe8912033517c",
+            id="sha256-passphrase",
+        ),
+        pytest.param(
+            "run_current", "ff655561dc118a4d",
+            "d09cf6e09000b3c7ef2b24d3866adb5bfda231d1cf78235855dbf627abb67ff3ed1295603c1b1b90c2e8bf53",
+            id="sha256-key-id",
+        ),
+    ],
+)
+def test_secret_store_requires_new_credentials_for_old_key_ids(tmp_path, run_id, old_key_id, ciphertext_hex):
     from app.core.db import Database
     from app.core.secrets import SecretStore, SecretsUnavailable
 
-    # Frozen synthetic records using the 0.1.0 SHA-256 and current scrypt keys.
+    # Frozen synthetic records written by the previous implementations.
     passphrase = "a-long-passphrase-0123456789"
-    nonce = bytes(range(12))
-    legacy_blob = bytes.fromhex(
-        "96b3fa697018091cea325cb5020c9542004c12dfbc16a660cfc66144c11433390198e0646dcbe8912033517c"
-    )
-    current_blob = bytes.fromhex(
-        "d09cf6e09000b3c7ef2b24d3866adb5bfda231d1cf78235855dbf627abb67ff3ed1295603c1b1b90c2e8bf53"
-    )
     db = Database(tmp_path / "secrets.sqlite3")
     try:
-        db.executemany(
+        db.execute(
             "INSERT INTO run_secrets(run_id, kind, key_id, nonce, ciphertext) VALUES (?,?,?,?,?)",
-            [
-                ("run_legacy", "webhook", "9166f21f6be2acdd", nonce, legacy_blob),
-                ("run_current", "webhook", "ff655561dc118a4d", nonce, current_blob),
-            ],
+            (run_id, "webhook", old_key_id, bytes(range(12)), bytes.fromhex(ciphertext_hex)),
         )
         unconfigured = SecretStore(db, None)
-        assert not unconfigured.readable("run_current", "webhook")
-        assert unconfigured.undecryptable_runs() == 2
+        assert not unconfigured.readable(run_id, "webhook")
+        assert unconfigured.undecryptable_runs() == 1
 
         store = SecretStore(db, passphrase)
-        assert store.present("run_legacy", "webhook")
-        assert not store.readable("run_legacy", "webhook")
+        assert store.present(run_id, "webhook")
+        assert not store.readable(run_id, "webhook")
         with pytest.raises(SecretsUnavailable, match="encrypted with another key"):
-            store.get("run_legacy", "webhook")
-        assert store.readable("run_current", "webhook")
-        assert store.get("run_current", "webhook") == {"signing_secret": "fixture"}
-        assert store.undecryptable_runs() == 1
+            store.get(run_id, "webhook")
 
-        replacement = {"signing_secret": "replacement-fixture"}
-        store.put("run_legacy", "webhook", replacement)
+        secret = {"signing_secret": "replacement-fixture"}
+        store.put("run_new", "webhook", secret)
         reopened = SecretStore(db, passphrase)
-        assert reopened.get("run_legacy", "webhook") == replacement
+        assert reopened.readable("run_new", "webhook")
+        assert reopened.get("run_new", "webhook") == secret
+        assert reopened.undecryptable_runs() == 1
+
+        reopened.put(run_id, "webhook", secret)
+        assert reopened.get(run_id, "webhook") == secret
         assert reopened.undecryptable_runs() == 0
     finally:
         db.close()
