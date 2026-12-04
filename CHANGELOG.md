@@ -6,9 +6,9 @@ All notable changes to web-scraper-service. Versions follow `SERVICE_VERSION` in
 
 ## 0.2.2-dev.17 (unreleased)
 
-- Job secrets encrypted with the 0.1.0 SHA-256 passphrase format must be entered
-  again. Resume affected runs with their proxy, solver or webhook credentials as
-  applicable. Secrets written with scrypt or a raw 32-byte key remain readable.
+- Stored job secrets must be entered again because the service now uses
+  HMAC-SHA256 to identify encryption keys. Resume affected runs with their proxy,
+  solver or webhook credentials as applicable.
 - Runs honour robots.txt by default. Explicit overrides are available without
   changing the service environment. Operators can prohibit them with
   `WSS_ALLOW_ROBOTS_OVERRIDE=0`. Setup fetches and jobs, including resumed jobs,

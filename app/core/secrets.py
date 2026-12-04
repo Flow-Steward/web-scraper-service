@@ -3,14 +3,15 @@
 The key comes from ``WSS_SECRETS_KEY`` (outside the volume): either 32 bytes in
 URL-safe base64 or any passphrase of at least 16 characters (stretched with scrypt and a
 fixed, service-specific salt).
-Each stored blob carries a key id (the first 16 hex characters of SHA-256 of the key),
-so a changed key is detected without trying to decrypt.
+Each stored blob carries a key id (the first 16 hex characters of HMAC-SHA256
+over a fixed label), so a changed key is detected without trying to decrypt.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 from typing import Any
@@ -26,6 +27,7 @@ class SecretsUnavailable(Exception):
 
 
 _SCRYPT_SALT = b"web-scraper-service/job-secrets/v1"
+_KEY_ID_LABEL = b"web-scraper-service/job-secrets/key-id"
 
 
 def _raw_key(raw: str) -> bytes | None:
@@ -53,7 +55,7 @@ class SecretStore:
     def __init__(self, db: Database, raw_key: str | None) -> None:
         self.db = db
         self.key = derive_key(raw_key)
-        self.key_id = hashlib.sha256(self.key).hexdigest()[:16] if self.key else None
+        self.key_id = hmac.new(self.key, _KEY_ID_LABEL, "sha256").hexdigest()[:16] if self.key else None
 
     @property
     def configured(self) -> bool:
